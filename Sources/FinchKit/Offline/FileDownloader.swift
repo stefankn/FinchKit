@@ -10,7 +10,7 @@ import Factory
 
 @MainActor
 @Observable
-public class FileDownloader: NSObject, URLSessionTaskDelegate {
+public class FileDownloader {
     
     // MARK: - Private Properties
     
@@ -22,17 +22,21 @@ public class FileDownloader: NSObject, URLSessionTaskDelegate {
     
     private var tasks: [Item: Task<Item, any Error>] = [:]
     private var albumTasks: [Album.ID: Task<[Item], any Error>] = [:]
-    private var progressObservationTasks: [Item: Task<Void, Never>] = [:]
-    private var initiatedDownloads: [URL: Item] = [:]
-    
+
     
     
     // MARK: - Properties
     
     public private(set) var downloadsInProgress: [Item: Double] = [:]
-    
-    
-    
+
+
+
+    // MARK: - Construction
+
+    public init() {}
+
+
+
     // MARK: - Functions
     
     public func isAvailableOffline(_ item: Item) async -> Bool {
@@ -109,32 +113,9 @@ public class FileDownloader: NSObject, URLSessionTaskDelegate {
         
         return try await items.asyncMap{ try await delete($0) }.sorted()
     }
-    
-    
-    
-    // MARK: URLSessionsTaskDelegate Functions
-    
-    nonisolated public func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
-        guard let url = task.originalRequest?.url else { return }
-        
-        Task {
-            guard let item = await initiatedDownloads[url] else { return }
-            await MainActor.run { _ = initiatedDownloads.removeValue(forKey: url) }
-            
-            let progressTask = Task {
-                for await progress in task.progressStream {
-                    await MainActor.run {
-                        self.downloadsInProgress[item] = progress
-                    }
-                }
-            }
-            
-            await MainActor.run { progressObservationTasks[item] = progressTask }
-        }
-    }
-    
-    
-    
+
+
+
     // MARK: - Private Functions
     
     private func download(_ item: Item) async throws -> Item {
@@ -146,8 +127,12 @@ public class FileDownloader: NSObject, URLSessionTaskDelegate {
             
             downloadsInProgress[item] = 0
 
+            let progressDelegate = DownloadProgressDelegate { progress in
+                Task { @MainActor in self.updateProgress(progress, for: item) }
+            }
+
             defer {
-                cancelProgressObservation(for: item)
+                progressDelegate.invalidate()
 
                 if let key = downloadsInProgress.keys.first(where: { $0.id == item.id }) {
                     downloadsInProgress.removeValue(forKey: key)
@@ -155,10 +140,9 @@ public class FileDownloader: NSObject, URLSessionTaskDelegate {
             }
 
             let url = try await finchClient.streamURL(for: item)
-            initiatedDownloads[url] = item
 
-            let (tempURL, response) = try await URLSession.shared.download(from: url, delegate: self)
-            cancelProgressObservation(for: item)
+            let (tempURL, response) = try await URLSession.shared.download(from: url, delegate: progressDelegate)
+            progressDelegate.invalidate()
 
             let fileManager = FileManager.default
 
@@ -222,10 +206,11 @@ public class FileDownloader: NSObject, URLSessionTaskDelegate {
         return item
     }
     
-    private func cancelProgressObservation(for item: Item) {
-        if let key = progressObservationTasks.keys.first(where: { $0.id == item.id }) {
-            progressObservationTasks[key]?.cancel()
-            progressObservationTasks.removeValue(forKey: key)
-        }
+    /// Only updates a download that is still in progress, so a late progress update
+    /// can't add an entry back after the download has ended.
+    private func updateProgress(_ progress: Double, for item: Item) {
+        guard let key = downloadsInProgress.keys.first(where: { $0.id == item.id }) else { return }
+
+        downloadsInProgress[key] = progress
     }
 }
