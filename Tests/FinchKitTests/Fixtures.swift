@@ -43,7 +43,7 @@ extension Item {
 
     // MARK: - Functions
 
-    static func fixture(id: Int, albumId: Int?, title: String? = nil, artist: String = "Artist", entryId: Int? = nil) -> Item {
+    static func fixture(id: Int, albumId: Int?, title: String? = nil, artist: String = "Artist", entryId: Int? = nil, offlineFilename: String? = nil) -> Item {
         Item(
             id: id,
             entryId: entryId,
@@ -61,7 +61,7 @@ extension Item {
             comments: nil,
             musicBrainzId: nil,
             albumId: albumId,
-            offlineFilename: nil
+            offlineFilename: offlineFilename
         )
     }
 }

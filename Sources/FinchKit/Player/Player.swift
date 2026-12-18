@@ -27,6 +27,9 @@ public final class Player {
     @ObservationIgnored
     @Injected(\.remoteControlServer) private var remoteControlServer
 
+    @ObservationIgnored
+    @Injected(\.store) private var store
+
     private let player = AVQueuePlayer()
     private var assetMapping: Set<Asset> = []
     private var loadQueueTask: Task<Void, Never>?
@@ -279,9 +282,20 @@ public final class Player {
         
         Task {
             await refreshArtworkURL()
-            await load(queue.current)
-            
-            if restorePlaybackPosition, let playbackPosition = UserDefaults.standard.integer(for: .playbackPosition) {
+
+            // The current item may not be playable (for example in offline mode when it isn't downloaded),
+            // start at the first item that is.
+            guard let loadedItem = await loadFirstPlayableItem(of: [queue.current] + queue.nextItems) else {
+                clearQueue()
+                return
+            }
+
+            let isCurrentItemLoaded = loadedItem.id == queue.current.id
+            if !isCurrentItemLoaded {
+                self.queue?.select(loadedItem)
+            }
+
+            if isCurrentItemLoaded, restorePlaybackPosition, let playbackPosition = UserDefaults.standard.integer(for: .playbackPosition) {
                 await seek(to: Duration.seconds(playbackPosition))
             }
             
@@ -321,26 +335,43 @@ public final class Player {
         return assetMapping.first{ $0.asset == playerItem.asset }?.item
     }
     
-    private func load(_ item: Item) async {
+    /// Loads the first item that can be played, and returns it.
+    private func loadFirstPlayableItem(of items: [Item]) async -> Item? {
+        for item in items {
+            if await load(item) {
+                return item
+            }
+        }
+
+        return nil
+    }
+
+    /// Inserts the item in the player, and returns whether it could be.
+    @discardableResult private func load(_ item: Item) async -> Bool {
         do {
-            var streamURL = item.offlineURL
-            
-            if streamURL == nil && !isOfflineModeEnabled {
-                streamURL = try await finchClient.streamURL(for: item)
+            // Ask the store rather than trusting the (possibly saved) queued item: its download may have
+            // been deleted or added since it was queued.
+            let offlineItem = try? await store.offlineItem(for: item)
+            let finchClient = finchClient
+
+            let url = try await PlaybackSource.url(offlineItem: offlineItem, isOfflineModeEnabled: isOfflineModeEnabled) {
+                try await finchClient.streamURL(for: item)
             }
 
-            if let streamURL {
-                let asset = AVURLAsset(url: streamURL)
-                assetMapping.insert(Asset(asset, item: item))
-                
-                let item = AVPlayerItem(asset: asset)
-                
-                if player.canInsert(item, after: nil) {
-                    player.insert(item, after: nil)
-                }
-            }
+            guard let url else { return false }
+
+            let asset = AVURLAsset(url: url)
+            let playerItem = AVPlayerItem(asset: asset)
+
+            guard player.canInsert(playerItem, after: nil) else { return false }
+
+            assetMapping.insert(Asset(asset, item: item))
+            player.insert(playerItem, after: nil)
+
+            return true
         } catch {
             print(error)
+            return false
         }
     }
     
