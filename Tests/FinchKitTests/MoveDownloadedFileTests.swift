@@ -27,7 +27,7 @@ struct MoveDownloadedFileTests {
         try DownloadedFile.move(from: tempURL, to: localURL)
 
         #expect(try String(contentsOf: localURL, encoding: .utf8) == "track")
-        #expect(!FileManager.default.fileExists(atPath: tempURL.path()))
+        #expect(!FileManager.default.fileExists(atPath: tempURL.path(percentEncoded: false)))
     }
 
     @Test func replacesExistingFile() throws {
@@ -38,7 +38,7 @@ struct MoveDownloadedFileTests {
         try DownloadedFile.move(from: tempURL, to: localURL)
 
         #expect(try String(contentsOf: localURL, encoding: .utf8) == "new")
-        #expect(!FileManager.default.fileExists(atPath: tempURL.path()))
+        #expect(!FileManager.default.fileExists(atPath: tempURL.path(percentEncoded: false)))
     }
 
     @Test func missingSourceThrowsAndLeavesNothing() throws {
@@ -50,7 +50,7 @@ struct MoveDownloadedFileTests {
             try DownloadedFile.move(from: tempURL, to: localURL)
         }
 
-        #expect(!FileManager.default.fileExists(atPath: localURL.path()))
+        #expect(!FileManager.default.fileExists(atPath: localURL.path(percentEncoded: false)))
     }
 
 

@@ -30,7 +30,7 @@ enum DownloadedFile {
         do {
             try response?.validate()
 
-            let size = try FileManager.default.attributesOfItem(atPath: tempURL.path())[.size] as? Int ?? 0
+            let size = try FileManager.default.attributesOfItem(atPath: tempURL.path(percentEncoded: false))[.size] as? Int ?? 0
             guard size > 0 else { throw URLError(.zeroByteResource) }
         } catch {
             try? FileManager.default.removeItem(at: tempURL)
@@ -46,9 +46,9 @@ enum DownloadedFile {
         let fileManager = FileManager.default
 
         do {
-            try fileManager.createDirectory(at: localURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try OfflineStorage.prepareDirectory(at: localURL.deletingLastPathComponent())
 
-            if fileManager.fileExists(atPath: localURL.path()) {
+            if fileManager.fileExists(atPath: localURL.path(percentEncoded: false)) {
                 try fileManager.removeItem(at: localURL)
             }
 

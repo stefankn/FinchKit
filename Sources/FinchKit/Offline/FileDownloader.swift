@@ -51,7 +51,13 @@ public class FileDownloader {
 
     // MARK: - Construction
 
-    public init() {}
+    public init() {
+        // Only the iOS app downloads. Skipping this elsewhere also keeps tests (run on macOS)
+        // from touching the user's folders.
+        #if os(iOS)
+        OfflineStorage.prepare()
+        #endif
+    }
 
 
 
