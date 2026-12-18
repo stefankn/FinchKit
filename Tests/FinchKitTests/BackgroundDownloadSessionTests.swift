@@ -120,14 +120,15 @@ struct BackgroundDownloadSessionTests {
     }
 
     @Test func startedTaskIsRunningAndPending() async throws {
-        let session = makeSession()
-        let task = session.session.downloadTask(with: URL(string: "http://127.0.0.1:9/items/1/stream")!)
+        let configuration = URLSessionConfiguration.default
+        configuration.protocolClasses = [UnansweredURLProtocol.self]
+        let session = BackgroundDownloadSession(configuration: configuration, directory: offlineItemsURL)
+        let task = session.session.downloadTask(with: URL(string: "http://localhost:25520/api/v1/items/1/stream")!)
         task.taskDescription = try BackgroundDownloadSession.TaskDescription(item: item, filename: "1.flac").encoded()
         defer { task.cancel() }
 
-        // Tasks are only listed once resumed; suspending keeps it from finishing during the test.
+        // Tasks are only listed once resumed. The request is never answered, so it keeps running.
         task.resume()
-        task.suspend()
 
         #expect(await session.runningDownloads().map(\.id) == [1])
         #expect(await session.pendingFilenames() == ["1.flac"])
@@ -193,4 +194,24 @@ struct BackgroundDownloadSessionTests {
     private func cleanUp() {
         try? FileManager.default.removeItem(at: directory)
     }
+}
+
+
+
+/// Never answers, so a download keeps running until it's cancelled.
+private final class UnansweredURLProtocol: URLProtocol {
+
+    // MARK: - Functions
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {}
+
+    override func stopLoading() {}
 }

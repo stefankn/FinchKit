@@ -44,12 +44,12 @@ public actor Store {
     
     // MARK: - Functions
     
-    func getOfflineAlbums(filter: AlbumFilter) throws -> [Album] {
+    func getOfflineAlbums(filter: AlbumFilter, sorting: Sorting = .added) throws -> [Album] {
         let context = ModelContext(container)
         let filterRawValue = filter.rawValue
         
         let offlineAlbums = try context.fetch(FetchDescriptor<OfflineAlbum>(predicate: #Predicate{ $0.filter == filterRawValue }))
-        return offlineAlbums.map(Album.init)
+        return sorting.sort(offlineAlbums.map(Album.init), title: \.title, artist: \.artist, addedAt: { $0.addedAt })
     }
     
     func items(for album: Album) throws -> [Item] {
@@ -60,11 +60,31 @@ public actor Store {
         return offlineItems.map{ Item($0) }
     }
     
-    func getOfflineSingletons() throws -> [Item] {
+    /// - Parameter filter: Applied like the server does; `nil` returns every download without an album.
+    func getOfflineSingletons(filter: SingletonFilter? = nil, sorting: Sorting = .added) throws -> [Item] {
         let context = ModelContext(container)
         
         let offlineItems = try context.fetch(FetchDescriptor<OfflineItem>(predicate: #Predicate{ $0.albumId == nil }))
-        return offlineItems.map{ Item($0) }
+        let items = offlineItems.map{ Item($0) }.filter{ $0.matches(filter) }
+        
+        return sorting.sort(items, title: \.title, artist: \.artist, addedAt: { $0.addedAt })
+    }
+    
+    /// The stored versions of the items, by ID.
+    func offlineItems(for items: [Item]) throws -> [Item.ID: Item] {
+        let context = ModelContext(container)
+        let itemIds = items.map(\.id)
+        
+        let offlineItems = try context.fetch(FetchDescriptor<OfflineItem>(predicate: #Predicate{ itemIds.contains($0.id) }))
+        return Dictionary(offlineItems.map{ ($0.id, Item($0)) }, uniquingKeysWith: { first, _ in first })
+    }
+    
+    /// The IDs of the albums that are stored.
+    func offlineAlbumIds(for albums: [Album]) throws -> Set<Album.ID> {
+        let context = ModelContext(container)
+        let albumIds = albums.map(\.id)
+        
+        return Set(try context.fetch(FetchDescriptor<OfflineAlbum>(predicate: #Predicate{ albumIds.contains($0.id) })).map(\.id))
     }
     
     func isAvailableOffline(_ item: Item) throws -> Bool {
@@ -236,5 +256,93 @@ public actor Store {
         try context.save()
 
         return Album(offlineAlbum)
+    }
+
+    /// Copies the server's current data into the stored versions of the items, so offline mode shows it too.
+    /// Only saves when something changed.
+    func refresh(from items: [Item]) throws {
+        let context = ModelContext(container)
+        let itemIds = items.map(\.id)
+        let itemsById = Dictionary(items.map{ ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        
+        for offlineItem in try context.fetch(FetchDescriptor<OfflineItem>(predicate: #Predicate{ itemIds.contains($0.id) })) {
+            guard let item = itemsById[offlineItem.id] else { continue }
+            
+            offlineItem.set(\.track, to: item.track)
+            offlineItem.set(\.disc, to: item.disc)
+            offlineItem.set(\.title, to: item.title)
+            offlineItem.set(\.artist, to: item.artist)
+            offlineItem.set(\.duration, to: item.duration.seconds)
+            offlineItem.set(\.bitrate, to: item.bitrate)
+            offlineItem.set(\.sampleRate, to: item.sampleRate)
+            offlineItem.set(\.genre, to: item.genre)
+            offlineItem.set(\.lyricist, to: item.lyricist)
+            offlineItem.set(\.composer, to: item.composer)
+            offlineItem.set(\.comments, to: item.comments)
+            offlineItem.set(\.musicBrainzId, to: item.musicBrainzId)
+            
+            // Unknown to older servers: keep what's stored.
+            if let albumType = item.albumType {
+                offlineItem.set(\.albumType, to: albumType)
+            }
+            
+            if let addedAt = item.addedAt {
+                offlineItem.set(\.addedAt, to: addedAt)
+            }
+        }
+        
+        if context.hasChanges {
+            try context.save()
+        }
+    }
+    
+    /// Copies the server's current data into the stored versions of the albums, so offline mode shows it too.
+    /// Only saves when something changed.
+    func refresh(from albums: [Album]) throws {
+        let context = ModelContext(container)
+        let albumIds = albums.map(\.id)
+        let albumsById = Dictionary(albums.map{ ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        
+        for offlineAlbum in try context.fetch(FetchDescriptor<OfflineAlbum>(predicate: #Predicate{ albumIds.contains($0.id) })) {
+            guard let album = albumsById[offlineAlbum.id] else { continue }
+            
+            // The filter stays: it's the tab the album was downloaded from.
+            offlineAlbum.set(\.title, to: album.title)
+            offlineAlbum.set(\.artist, to: album.artist)
+            offlineAlbum.set(\.type, to: album.type)
+            offlineAlbum.set(\.genre, to: album.genre)
+            offlineAlbum.set(\.style, to: album.style)
+            offlineAlbum.set(\.year, to: album.year)
+            offlineAlbum.set(\.discCount, to: album.discCount)
+            offlineAlbum.set(\.label, to: album.label)
+            offlineAlbum.set(\.isArtworkAvailable, to: album.isArtworkAvailable)
+            offlineAlbum.set(\.artworkPath, to: album.artworkPath)
+            offlineAlbum.set(\.addedAt, to: album.addedAt)
+            offlineAlbum.set(\.media, to: album.media)
+            offlineAlbum.set(\.catalogNumber, to: album.catalogNumber)
+            offlineAlbum.set(\.barcode, to: album.barcode)
+            offlineAlbum.set(\.asin, to: album.asin)
+            offlineAlbum.set(\.discogsAlbumId, to: album.discogsAlbumId)
+            offlineAlbum.set(\.discogsArtistId, to: album.discogsArtistId)
+            offlineAlbum.set(\.discogsLabelId, to: album.discogsLabelId)
+        }
+        
+        if context.hasChanges {
+            try context.save()
+        }
+    }
+}
+
+
+
+extension PersistentModel {
+    
+    // MARK: - Functions
+    
+    /// Assigns the value only when it differs, so unchanged models aren't marked as changed.
+    func set<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<Self, Value>, to value: Value) {
+        if self[keyPath: keyPath] != value {
+            self[keyPath: keyPath] = value
+        }
     }
 }

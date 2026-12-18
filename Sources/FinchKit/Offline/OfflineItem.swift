@@ -28,6 +28,8 @@ import SwiftData
     var comments: String?
     var musicBrainzId: String?
     var albumId: Int?
+    var albumType: String?
+    var addedAt: Date?
     var filename: String
     
     var album: OfflineAlbum?
@@ -53,6 +55,8 @@ import SwiftData
         comments = item.comments
         musicBrainzId = item.musicBrainzId
         albumId = item.albumId
+        albumType = item.albumType
+        addedAt = item.addedAt
         
         self.filename = filename
         self.album = album

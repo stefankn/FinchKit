@@ -31,7 +31,7 @@ public struct Album: Codable, Identifiable, Hashable, Sendable {
     public let discogsAlbumId: Int?
     public let discogsArtistId: Int?
     public let discogsLabelId: Int?
-    public let isOfflineAvailable: Bool
+    public private(set) var isOfflineAvailable: Bool
     
     public var discogsAlbumURL: URL? {
         guard let discogsAlbumId else { return nil }
@@ -136,5 +136,16 @@ public struct Album: Codable, Identifiable, Hashable, Sendable {
         discogsArtistId = album.discogsArtistId
         discogsLabelId = album.discogsLabelId
         isOfflineAvailable = true
+    }
+    
+    
+    
+    // MARK: - Functions
+    
+    /// This (server) album, marked as available offline when it's stored.
+    func availableOffline(_ isAvailableOffline: Bool) -> Album {
+        var album = self
+        album.isOfflineAvailable = isAvailableOffline
+        return album
     }
 }

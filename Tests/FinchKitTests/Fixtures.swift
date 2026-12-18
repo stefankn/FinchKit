@@ -12,7 +12,7 @@ extension Album {
 
     // MARK: - Functions
 
-    static func fixture(id: Int, filter: AlbumFilter = .album, title: String? = nil, artist: String = "Artist", type: String = "album", artworkPath: String? = nil) -> Album {
+    static func fixture(id: Int, filter: AlbumFilter = .album, title: String? = nil, artist: String = "Artist", type: String = "album", artworkPath: String? = nil, addedAt: Date = Date()) -> Album {
         Album(
             id: id,
             title: title ?? "Album \(id)",
@@ -26,7 +26,7 @@ extension Album {
             label: nil,
             isArtworkAvailable: false,
             artworkPath: artworkPath,
-            addedAt: Date(),
+            addedAt: addedAt,
             media: nil,
             catalogNumber: nil,
             barcode: nil,
@@ -43,7 +43,7 @@ extension Item {
 
     // MARK: - Functions
 
-    static func fixture(id: Int, albumId: Int?, title: String? = nil, artist: String = "Artist", entryId: Int? = nil, offlineFilename: String? = nil) -> Item {
+    static func fixture(id: Int, albumId: Int?, title: String? = nil, artist: String = "Artist", entryId: Int? = nil, offlineFilename: String? = nil, albumType: String? = nil, addedAt: Date? = nil) -> Item {
         Item(
             id: id,
             entryId: entryId,
@@ -61,7 +61,9 @@ extension Item {
             comments: nil,
             musicBrainzId: nil,
             albumId: albumId,
-            offlineFilename: offlineFilename
+            offlineFilename: offlineFilename,
+            albumType: albumType,
+            addedAt: addedAt
         )
     }
 }

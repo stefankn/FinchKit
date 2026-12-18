@@ -27,6 +27,8 @@ struct ItemResponse: Codable {
         case comments
         case musicBrainzId = "music_brainz_id"
         case albumId = "album_id"
+        case albumType = "album_type"
+        case added
     }
     
     
@@ -48,4 +50,7 @@ struct ItemResponse: Codable {
     let comments: String?
     let musicBrainzId: String?
     let albumId: Int?
+    let albumType: String?
+    /// Seconds since 1970.
+    let added: Double?
 }

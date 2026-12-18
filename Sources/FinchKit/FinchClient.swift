@@ -71,7 +71,7 @@ public actor FinchClient: Client {
     
     public func getAlbums(filter: AlbumFilter, sorting: Sorting, limit: Int) async throws -> Pager<Album, AlbumFilter> {
         if isOfflineModeEnabled {
-            let offlineAlbums = try await store.getOfflineAlbums(filter: filter)
+            let offlineAlbums = try await store.getOfflineAlbums(filter: filter, sorting: sorting)
             return Pager(items: offlineAlbums, total: offlineAlbums.count, limit: offlineAlbums.count, page: 1, filter: filter, sorting: sorting)
         } else {
             var parameters = sorting.parameters
@@ -108,13 +108,11 @@ public actor FinchClient: Client {
     }
     
     public func getItems(for album: Album) async throws -> [Item] {
-        let offlineItems = try await store.items(for: album)
-        
         if isOfflineModeEnabled {
-            return offlineItems.sorted()
+            return try await store.items(for: album).sorted()
         } else {
             let items: [ItemResponse] = try await get("/api/v1/albums/\(album.id)/items")
-            return items.map{ Item($0) }.map{ item in offlineItems.first{ $0.id == item.id } ?? item }.sorted()
+            return try await map(items).sorted()
         }
     }
     
@@ -126,7 +124,7 @@ public actor FinchClient: Client {
     
     public func getSingletons(filter: SingletonFilter?, sorting: Sorting, limit: Int) async throws -> Pager<Item, SingletonFilter> {
         if isOfflineModeEnabled {
-            let offlineItems = try await store.getOfflineSingletons()
+            let offlineItems = try await store.getOfflineSingletons(filter: filter, sorting: sorting)
             return Pager(items: offlineItems, total: offlineItems.count, limit: offlineItems.count, page: 1, filter: filter, sorting: sorting)
         } else {
             var parameters = sorting.parameters
@@ -265,14 +263,37 @@ public actor FinchClient: Client {
     
     // MARK: - Private Functions
     
+    /// The server's albums, marked when they're available offline. Also refreshes their stored versions.
     private func map(_ items: [AlbumResponse], filter: AlbumFilter) async throws -> [Album] {
-        let offlineAlbums = try await store.getOfflineAlbums(filter: filter)
-        return items.map{ Album($0, filter: filter) }.map{ album in offlineAlbums.first{ $0.id == album.id } ?? album }
+        let albums = items.map{ Album($0, filter: filter) }
+        let offlineAlbumIds = try await store.offlineAlbumIds(for: albums)
+        
+        if !offlineAlbumIds.isEmpty {
+            await refreshStoredVersions { try await $0.refresh(from: albums) }
+        }
+        
+        return albums.map{ $0.availableOffline(offlineAlbumIds.contains($0.id)) }
     }
     
+    /// The server's items, marked when they're available offline. Also refreshes their stored versions.
     private func map(_ items: [ItemResponse]) async throws -> [Item] {
-        let offlineItems = try await store.getOfflineSingletons()
-        return items.map{ Item($0) }.map{ item in offlineItems.first{ $0.id == item.id } ?? item }
+        let items = items.map{ Item($0) }
+        let offlineItems = try await store.offlineItems(for: items)
+        
+        if !offlineItems.isEmpty {
+            await refreshStoredVersions { try await $0.refresh(from: items) }
+        }
+        
+        return items.map{ $0.availableOffline(as: offlineItems[$0.id]) }
+    }
+    
+    /// A failure to refresh only leaves the stored versions out of date, so it doesn't fail the list.
+    private func refreshStoredVersions(_ refresh: (Store) async throws -> Void) async {
+        do {
+            try await refresh(store)
+        } catch {
+            print("Failed to refresh offline versions: \(error)")
+        }
     }
     
     private func get<Response: Decodable>(_ path: String, parameters: Parameters? = nil, waitsForConnectivity: Bool = false) async throws -> Response {

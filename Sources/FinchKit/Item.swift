@@ -35,6 +35,10 @@ public struct Item: Codable, Hashable, Identifiable, Sendable, Comparable {
     public let comments: String?
     public let musicBrainzId: String?
     public let albumId: Int?
+    /// The beets album type, for example "dj-mix", or empty when it has none. `nil` when unknown
+    /// (a download made before it was stored).
+    public let albumType: String?
+    public let addedAt: Date?
     private(set) var offlineFilename: String?
     
     public var durationDescription: String {
@@ -72,7 +76,9 @@ public struct Item: Codable, Hashable, Identifiable, Sendable, Comparable {
         comments: String?,
         musicBrainzId: String?,
         albumId: Int?,
-        offlineFilename: String?
+        offlineFilename: String?,
+        albumType: String? = nil,
+        addedAt: Date? = nil
     ) {
         self.id = id
         self.entryId = entryId
@@ -91,6 +97,8 @@ public struct Item: Codable, Hashable, Identifiable, Sendable, Comparable {
         self.musicBrainzId = musicBrainzId
         self.albumId = albumId
         self.offlineFilename = offlineFilename
+        self.albumType = albumType
+        self.addedAt = addedAt
     }
     
     init(_ response: ItemResponse, entryId: Int? = nil) {
@@ -110,6 +118,8 @@ public struct Item: Codable, Hashable, Identifiable, Sendable, Comparable {
         comments = response.comments
         musicBrainzId = response.musicBrainzId
         albumId = response.albumId
+        albumType = response.albumType
+        addedAt = response.added.map{ Date(timeIntervalSince1970: $0) }
         offlineFilename = nil
     }
     
@@ -130,6 +140,8 @@ public struct Item: Codable, Hashable, Identifiable, Sendable, Comparable {
         comments = offlineItem.comments
         musicBrainzId = offlineItem.musicBrainzId
         albumId = offlineItem.albumId
+        albumType = offlineItem.albumType
+        addedAt = offlineItem.addedAt
         offlineFilename = offlineItem.filename
     }
     
@@ -139,6 +151,27 @@ public struct Item: Codable, Hashable, Identifiable, Sendable, Comparable {
     
     mutating func fileRemoved() {
         offlineFilename = nil
+    }
+    
+    /// This (server) item, marked as available offline when `offlineItem` (its stored version) is given.
+    func availableOffline(as offlineItem: Item?) -> Item {
+        var item = self
+        item.offlineFilename = offlineItem?.offlineFilename
+        return item
+    }
+    
+    /// Whether the item matches the filter, the way the server applies it.
+    /// Items with an unknown album type only match no filter.
+    func matches(_ filter: SingletonFilter?) -> Bool {
+        guard let filter else { return true }
+        guard let albumType else { return false }
+        
+        switch filter {
+        case .uncategorized:
+            return albumType.isEmpty
+        case .djmix:
+            return albumType.localizedCaseInsensitiveContains(filter.rawValue)
+        }
     }
     
     
