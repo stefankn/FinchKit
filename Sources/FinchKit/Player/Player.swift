@@ -65,6 +65,18 @@ public final class Player {
     /// They're loaded again when the current track ends, see `playerItemFinished(_:)`.
     private var upcomingStreamsFailed = false
     
+    /// The album artwork shown on the lock screen, see `loadNowPlayingArtwork(for:from:)`.
+    private var nowPlayingArtwork: (albumId: Album.ID, artwork: MPMediaItemArtwork)?
+    
+    /// Loads `nowPlayingArtwork` for the album with the given id.
+    private var nowPlayingArtworkTask: (albumId: Album.ID, task: Task<Void, Never>)?
+    
+    /// The album of the queue, if it plays one.
+    private var currentAlbumId: Album.ID? {
+        guard case .album(let album, _) = queue?.context else { return nil }
+        return album.id
+    }
+    
     /// Whether a queue is being loaded, see `loadQueue(_:restorePlaybackPosition:startPosition:autoplay:)`.
     private var isLoadingQueue: Bool {
         loadCurrentTask?.isCancelled == false
@@ -88,7 +100,7 @@ public final class Player {
     
     public private(set) var queue: Queue? {
         didSet {
-            Task { await updateInfoCenter() }
+            updateInfoCenter()
             Queue.save(queue, replacing: oldValue)
         }
     }
@@ -190,13 +202,13 @@ public final class Player {
         
         player.play()
         
-        Task { await updateInfoCenter() }
+        updateInfoCenter()
     }
     
     public func pause() {
         player.pause()
         
-        Task { await updateInfoCenter() }
+        updateInfoCenter()
     }
     
     public func toggle() {
@@ -235,7 +247,7 @@ public final class Player {
             storePlaybackPosition(isExact: true)
         }
         
-        await updateInfoCenter()
+        updateInfoCenter()
         
         return isSuccess
     }
@@ -720,9 +732,15 @@ public final class Player {
         switch queue.context {
         case .album(let album, _):
             let artworkURL = await finchClient.artworkThumbnailURL(for: album)
+            
+            // The queue can have changed meanwhile.
+            guard currentAlbumId == album.id else { return }
+            
             if artworkURL != self.artworkURL {
                 self.artworkURL = artworkURL
             }
+            
+            loadNowPlayingArtwork(for: album, from: artworkURL)
         case .singleton, .playlist:
             self.artworkURL = nil
         }
@@ -755,7 +773,9 @@ public final class Player {
         loadNext()
     }
     
-    private func updateInfoCenter() async {
+    /// Shows the current track on the lock screen. Synchronous, so a later update can't be overtaken by an
+    /// earlier one; the album artwork is loaded apart from it, see `loadNowPlayingArtwork(for:from:)`.
+    private func updateInfoCenter() {
         MPRemoteCommandCenter.shared().previousTrackCommand.isEnabled = queue?.previousItems.isEmpty == false
         MPRemoteCommandCenter.shared().nextTrackCommand.isEnabled = queue?.nextItems.isEmpty == false
         
@@ -764,26 +784,7 @@ public final class Player {
             return
         }
         
-        if let artworkURL {
-            let request = URLRequest(url: artworkURL, cachePolicy: .returnCacheDataElseLoad)
-            if let response = URLSession.shared.configuration.urlCache?.cachedResponse(for: request) {
-                setInfoCenterData(queue.current, imageData: response.data)
-            } else {
-                do {
-                    let (data, _) = try await URLSession.shared.data(for: request)
-                    setInfoCenterData(queue.current, imageData: data)
-                } catch {
-                    print(error)
-                }
-            }
-        } else {
-            setInfoCenterData(queue.current)
-        }
-    }
-    
-    private func setInfoCenterData(_ item: Item, imageData: Data? = nil) {
-        guard let queue else { return }
-        
+        let item = queue.current
         var info: [String: Any] = [
             MPMediaItemPropertyArtist: item.artist,
             MPMediaItemPropertyTitle: item.title,
@@ -795,24 +796,60 @@ public final class Player {
         switch queue.context {
         case .album(let album, _):
             info[MPMediaItemPropertyAlbumTitle] = album.title
+            
+            // Only this album's artwork: another album's is left out until this one's is loaded.
+            if let nowPlayingArtwork, nowPlayingArtwork.albumId == album.id {
+                info[MPMediaItemPropertyArtwork] = nowPlayingArtwork.artwork
+            }
         case .singleton, .playlist:
-            info[MPMediaItemPropertyAlbumTitle] = nil
+            break
         }
-        
-        #if os(iOS) || os(tvOS)
-        if let imageData, let image = UIImage(data: imageData) {
-            let artwork = MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
-            info[MPMediaItemPropertyArtwork] = artwork
-        }
-        #else
-        if let imageData, let image = NSImage(data: imageData) {
-            let artwork = MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
-            info[MPMediaItemPropertyArtwork] = artwork
-        }
-        #endif
-        
         
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+    
+    /// Loads the album's artwork for the lock screen, unless it's loaded or being loaded. A load for another
+    /// album is cancelled, and a load that finishes after the album changed is dropped.
+    private func loadNowPlayingArtwork(for album: Album, from url: URL?) {
+        guard nowPlayingArtwork?.albumId != album.id, nowPlayingArtworkTask?.albumId != album.id else { return }
+        
+        nowPlayingArtworkTask?.task.cancel()
+        nowPlayingArtworkTask = nil
+        
+        guard let url else { return }
+        
+        let task = Task { [weak self] in
+            let data: Data?
+            do {
+                (data, _) = try await URLSession.shared.data(for: URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad))
+            } catch {
+                if !error.isCancellation {
+                    print("Failed to load the artwork of \(album.title): \(error)")
+                }
+                data = nil
+            }
+            
+            guard let self, !Task.isCancelled else { return }
+            
+            self.nowPlayingArtworkTask = nil
+            
+            guard self.currentAlbumId == album.id, let data, let artwork = Self.artwork(from: data) else { return }
+            
+            self.nowPlayingArtwork = (album.id, artwork)
+            self.updateInfoCenter()
+        }
+        
+        nowPlayingArtworkTask = (album.id, task)
+    }
+    
+    private nonisolated static func artwork(from data: Data) -> MPMediaItemArtwork? {
+        #if os(iOS) || os(tvOS)
+        guard let image = UIImage(data: data) else { return nil }
+        #else
+        guard let image = NSImage(data: data) else { return nil }
+        #endif
+        
+        return MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
     }
     
     private func setupRemoteControl() {
