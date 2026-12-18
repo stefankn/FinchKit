@@ -57,6 +57,19 @@ public final class Player {
     /// Forgotten when the queue is cleared, so a file that was downloaded again is tried again.
     private var itemsWithUnplayableFile: Set<Item.ID> = []
     
+    /// The stream that was tried again after the server couldn't be reached, see `streamFailed(_:item:error:)`.
+    /// Forgotten once something plays, so a stream that fails again later is tried again too.
+    private var retriedStream: Item.QueueIdentity?
+    
+    /// Whether upcoming streams were taken out of the player because the server couldn't be reached.
+    /// They're loaded again when the current track ends, see `playerItemFinished(_:)`.
+    private var upcomingStreamsFailed = false
+    
+    /// Whether a queue is being loaded, see `loadQueue(_:restorePlaybackPosition:startPosition:autoplay:)`.
+    private var isLoadingQueue: Bool {
+        loadCurrentTask?.isCancelled == false
+    }
+    
     private var isOfflineModeEnabled: Bool {
         offlineState.isOffline
     }
@@ -69,6 +82,9 @@ public final class Player {
     public private(set) var artworkURL: URL?
     
     public private(set) var currentPlaybackPosition: Duration?
+    
+    /// Why playback stopped or skipped a track, to show the user. `nil` while it plays as it should.
+    public private(set) var playbackError: PlaybackError?
     
     public private(set) var queue: Queue? {
         didSet {
@@ -113,7 +129,7 @@ public final class Player {
         player
             .publisher(for: \.timeControlStatus)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] in self?.status = $0 }
+            .sink { [weak self] in self?.statusUpdated($0) }
             .store(in: &subscriptions)
         
         player
@@ -159,11 +175,19 @@ public final class Player {
     public func loadContext(_ context: Queue.Context, initialItem: Item, autoplay: Bool = true) {
         clearQueue()
         
+        playbackError = nil
+        
         let queue = Queue(context: context, initialItem: initialItem)
         loadQueue(queue, autoplay: autoplay)
     }
     
     public func play() {
+        // Nothing to play, for example after a stream failed: load the current track again, where it was.
+        if player.items().isEmpty, !isLoadingQueue, let queue {
+            loadQueue(Queue(context: queue.context, initialItem: queue.current), restorePlaybackPosition: true, autoplay: true)
+            return
+        }
+        
         player.play()
         
         Task { await updateInfoCenter() }
@@ -271,6 +295,8 @@ public final class Player {
         queue = nil
         removeAllPlayerItems()
         itemsWithUnplayableFile.removeAll()
+        retriedStream = nil
+        playbackError = nil
         artworkURL = nil
     }
     
@@ -292,6 +318,8 @@ public final class Player {
             removeAllPlayerItems()
             loadQueue(
                 Queue(context: queue.context, initialItem: queue.current),
+                // Without a player item, for example after a stream failed, from the saved position.
+                restorePlaybackPosition: currentPlayerItem == nil,
                 startPosition: position.flatMap { $0.isFinite ? .seconds($0) : nil },
                 autoplay: wasPlaying
             )
@@ -339,6 +367,12 @@ public final class Player {
         let generation = loadGeneration
 
         loadCurrentTask = Task {
+            defer {
+                if isCurrentLoad(generation) {
+                    loadCurrentTask = nil
+                }
+            }
+            
             await refreshArtworkURL()
             guard isCurrentLoad(generation) else { return }
 
@@ -439,6 +473,14 @@ public final class Player {
 
         // The queue player can keep its rate without items, and would play the reloaded item straight away.
         pause()
+        
+        // Upcoming streams failed while this track played: try the next track again.
+        if upcomingStreamsFailed, let nextItem = queue.nextItems.first {
+            removeAllPlayerItems()
+            loadQueue(Queue(context: queue.context, initialItem: nextItem), autoplay: true)
+            return
+        }
+        
         removeAllPlayerItems()
         currentPlaybackPosition = .zero
 
@@ -494,29 +536,37 @@ public final class Player {
     
     private func removeAllPlayerItems() {
         failureObservations.removeAll()
+        upcomingStreamsFailed = false
         player.removeAllItems()
     }
     
-    /// Watches a player item that plays a downloaded file, for the file failing to open (`status`) or
-    /// failing partway (`failedToPlayToEndTime`). Streams aren't watched: they have no fallback.
+    /// Watches a player item for failing to open (`status`) or failing partway (`failedToPlayToEndTime`).
+    /// A downloaded file is then streamed instead, see `downloadedFileFailed(_:item:)`, and a failed stream is
+    /// tried again or skipped, see `streamFailed(_:item:error:)`.
     private func observeFailures(of playerItem: AVPlayerItem, item: Item) {
-        guard (playerItem.asset as? AVURLAsset)?.url.isFileURL == true else { return }
+        let isFile = (playerItem.asset as? AVURLAsset)?.url.isFileURL == true
         
         let failedToOpen = playerItem.publisher(for: \.status)
             .filter{ $0 == .failed }
-            .map{ _ in () }
+            .map{ [weak playerItem] _ in playerItem?.error }
         
+        // The error of a failure partway is in the notification, not in the item.
         let failedPartway = NotificationCenter.default
             .publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification, object: playerItem)
-            .map{ _ in () }
+            .map{ $0.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error }
         
         failureObservations[ObjectIdentifier(playerItem)] = failedToOpen
             .merge(with: failedPartway)
             .first()
             .receive(on: DispatchQueue.main)
-            .sink { [weak self, weak playerItem] in
+            .sink { [weak self, weak playerItem] error in
                 guard let self, let playerItem else { return }
-                self.downloadedFileFailed(playerItem, item: item)
+                
+                if isFile {
+                    self.downloadedFileFailed(playerItem, item: item)
+                } else {
+                    self.streamFailed(playerItem, item: item, error: error)
+                }
             }
     }
     
@@ -549,6 +599,115 @@ public final class Player {
         } else {
             // A preloaded next item: load the next items again.
             updatePlayerItems()
+        }
+    }
+    
+    /// When the server couldn't be reached, the connection monitor is told (it takes the app offline when the
+    /// server is gone) and the current stream is tried again once, a few seconds later; if that fails too, it's
+    /// paused where it failed. Failed upcoming streams are taken out of the player, so it doesn't run through
+    /// them. Any other failure skips the track.
+    private func streamFailed(_ playerItem: AVPlayerItem, item: Item, error: Error?) {
+        failureObservations[ObjectIdentifier(playerItem)] = nil
+        
+        guard let queue, queue.context.items.contains(where: { $0.queueIdentity == item.queueIdentity }) else { return }
+        
+        let failure = StreamFailure(error)
+        print("Failed to stream \(item.artist) - \(item.title) (\(failure)): \(error.map{ "\($0)" } ?? "unknown error")")
+        
+        switch failure {
+        case .serverUnreachable:
+            offlineState.reportConnectionFailure()
+            
+            // The queue player may already have moved past an item that failed to open.
+            let isPlayerItemGone = !player.items().contains(playerItem)
+            let wasCurrentItem = player.currentItem === playerItem
+                || (isPlayerItemGone && queue.current.queueIdentity == item.queueIdentity)
+            
+            if wasCurrentItem {
+                retryStream(playerItem, item: item, queue: queue)
+            } else {
+                // An upcoming stream: take it and those after it out of the player.
+                for upcomingItem in player.items().drop(while: { $0 !== playerItem }) {
+                    failureObservations[ObjectIdentifier(upcomingItem)] = nil
+                    player.remove(upcomingItem)
+                }
+                
+                upcomingStreamsFailed = true
+            }
+        case .unplayable:
+            if player.currentItem === playerItem, player.items().count > 1 {
+                player.advanceToNextItem()
+            } else {
+                player.remove(playerItem)
+            }
+            
+            // It was the last track: play loads it again, see `play()`.
+            if player.items().isEmpty {
+                pause()
+            }
+            
+            showPlaybackError(.unplayable(item), for: .seconds(5))
+        }
+    }
+    
+    /// Empties the player and keeps the position the stream failed at, so `play()` loads it again from there.
+    /// It's played again a few seconds later, once per stream; otherwise the user is told the server can't be
+    /// reached. Nothing is loaded right away: with the server gone, that would fail again, and again.
+    private func retryStream(_ playerItem: AVPlayerItem, item: Item, queue: Queue) {
+        let position = playerItem.currentTime().seconds
+        let shouldRetry = isPlaying && retriedStream != item.queueIdentity
+        retriedStream = item.queueIdentity
+        
+        pause()
+        loadQueueTask?.cancel()
+        removeAllPlayerItems()
+        self.queue?.select(item)
+        
+        if position.isFinite {
+            currentPlaybackPosition = .seconds(position)
+            storePlaybackPosition(isExact: true)
+        }
+        
+        guard shouldRetry else {
+            playbackError = .serverUnreachable
+            return
+        }
+        
+        let generation = loadGeneration
+        
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            
+            // Not when another queue was loaded, the queue was cleared, or playback was resumed meanwhile.
+            guard let self, generation == self.loadGeneration, self.queue != nil, !self.isPlaying else { return }
+            
+            self.play()
+        }
+    }
+    
+    /// Shows the error, and hides it after `duration` unless another error replaced it.
+    private func showPlaybackError(_ error: PlaybackError, for duration: Duration) {
+        playbackError = error
+        
+        Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            
+            if self?.playbackError == error {
+                self?.playbackError = nil
+            }
+        }
+    }
+    
+    /// Something playing means the server can be reached again, and a stream that fails later is tried again.
+    private func statusUpdated(_ status: AVPlayer.TimeControlStatus) {
+        self.status = status
+        
+        if status == .playing {
+            retriedStream = nil
+            
+            if playbackError == .serverUnreachable {
+                playbackError = nil
+            }
         }
     }
     
