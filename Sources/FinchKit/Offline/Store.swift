@@ -57,14 +57,14 @@ public actor Store {
         let albumId = album.id
         
         let offlineItems = try context.fetch(FetchDescriptor<OfflineItem>(predicate: #Predicate{ $0.albumId == albumId }))
-        return offlineItems.map(Item.init)
+        return offlineItems.map{ Item($0) }
     }
     
     func getOfflineSingletons() throws -> [Item] {
         let context = ModelContext(container)
         
         let offlineItems = try context.fetch(FetchDescriptor<OfflineItem>(predicate: #Predicate{ $0.albumId == nil }))
-        return offlineItems.map(Item.init)
+        return offlineItems.map{ Item($0) }
     }
     
     func isAvailableOffline(_ item: Item) throws -> Bool {
@@ -162,10 +162,42 @@ public actor Store {
     @discardableResult func createOfflineAlbum(for album: Album) throws -> Album {
         let context = ModelContext(container)
         let offlineAlbum = OfflineAlbum(album)
-        
+
         context.insert(offlineAlbum)
         try context.save()
-        
+
+        return Album(offlineAlbum)
+    }
+
+    /// Copies the editable fields of the (edited) item into its offline copy.
+    /// Returns the updated offline item, or `nil` when the item isn't stored.
+    func updateOfflineItem(from item: Item) throws -> Item? {
+        let context = ModelContext(container)
+        let itemId = item.id
+
+        guard let offlineItem = try context.fetch(FetchDescriptor<OfflineItem>(predicate: #Predicate{ $0.id == itemId })).first else { return nil }
+
+        offlineItem.title = item.title
+        offlineItem.artist = item.artist
+        try context.save()
+
+        return Item(offlineItem, entryId: item.entryId)
+    }
+
+    /// Copies the editable fields of the (edited) album into its offline copy.
+    /// Returns the updated offline album, or `nil` when the album isn't stored.
+    func updateOfflineAlbum(from album: Album) throws -> Album? {
+        let context = ModelContext(container)
+        let albumId = album.id
+
+        guard let offlineAlbum = try context.fetch(FetchDescriptor<OfflineAlbum>(predicate: #Predicate{ $0.id == albumId })).first else { return nil }
+
+        offlineAlbum.title = album.title
+        offlineAlbum.artist = album.artist
+        offlineAlbum.type = album.type
+        offlineAlbum.artworkPath = album.artworkPath
+        try context.save()
+
         return Album(offlineAlbum)
     }
 }

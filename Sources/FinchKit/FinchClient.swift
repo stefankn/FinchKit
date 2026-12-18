@@ -243,12 +243,18 @@ public actor FinchClient: Client {
     
     public func update(_ item: Item, artist: String, title: String) async throws -> Item {
         let response: ItemResponse = try await put("/api/v1/items/\(item.id)", body: UpdateItem(artist: artist, title: title))
-        return Item(response)
+        let updatedItem = Item(response, entryId: item.entryId)
+
+        // Keep the offline copy in sync, and keep the item available offline.
+        return try await store.updateOfflineItem(from: updatedItem) ?? updatedItem
     }
-    
+
     public func update(_ album: Album, artist: String, title: String, type: String, artworkPath: String?) async throws -> Album {
         let response: AlbumResponse = try await put("/api/v1/albums/\(album.id)", body: UpdateAlbum(artist: artist, title: title, type: type, artworkPath: artworkPath))
-        return Album(response, filter: album.filter)
+        let updatedAlbum = Album(response, filter: album.filter)
+
+        // Keep the offline copy in sync, and keep the album available offline.
+        return try await store.updateOfflineAlbum(from: updatedAlbum) ?? updatedAlbum
     }
     
     public func delete(_ item: Item) async throws {

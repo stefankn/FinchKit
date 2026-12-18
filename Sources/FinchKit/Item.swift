@@ -113,9 +113,9 @@ public struct Item: Codable, Hashable, Identifiable, Sendable, Comparable {
         offlineFilename = nil
     }
     
-    init(_ offlineItem: OfflineItem) {
+    init(_ offlineItem: OfflineItem, entryId: Int? = nil) {
         id = offlineItem.id
-        entryId = nil
+        self.entryId = entryId
         track = offlineItem.track
         disc = offlineItem.disc
         title = offlineItem.title

@@ -93,22 +93,64 @@ struct StoreTests {
 
 
 
+    @Test func updateOfflineItemUpdatesStoredItem() async throws {
+        let store = Store(inMemory: true)
+        _ = try await store.createOfflineItem(for: makeItem(id: 1, albumId: nil), filename: "1.flac")
+
+        let updated = try #require(try await store.updateOfflineItem(from: makeItem(id: 1, albumId: nil, title: "New title", artist: "New artist", entryId: 7)))
+
+        #expect(updated.title == "New title")
+        #expect(updated.artist == "New artist")
+        #expect(updated.entryId == 7)
+        #expect(updated.offlineFilename == "1.flac")
+        #expect(try await store.getOfflineSingletons().first?.title == "New title")
+    }
+
+    @Test func updateOfflineItemThatIsNotStoredReturnsNil() async throws {
+        let store = Store(inMemory: true)
+
+        #expect(try await store.updateOfflineItem(from: makeItem(id: 1, albumId: nil)) == nil)
+    }
+
+    @Test func updateOfflineAlbumUpdatesStoredAlbum() async throws {
+        let store = Store(inMemory: true)
+        try await store.createOfflineAlbum(for: makeAlbum(id: 10, filter: .compilation))
+
+        let updated = try #require(try await store.updateOfflineAlbum(from: makeAlbum(id: 10, title: "New title", artist: "New artist", type: "ep", artworkPath: "/cover.jpg")))
+
+        #expect(updated.title == "New title")
+        #expect(updated.artist == "New artist")
+        #expect(updated.type == "ep")
+        #expect(updated.artworkPath == "/cover.jpg")
+        #expect(updated.filter == .compilation)
+        #expect(updated.isOfflineAvailable)
+        #expect(try await store.getOfflineAlbums(filter: .compilation).first?.title == "New title")
+    }
+
+    @Test func updateOfflineAlbumThatIsNotStoredReturnsNil() async throws {
+        let store = Store(inMemory: true)
+
+        #expect(try await store.updateOfflineAlbum(from: makeAlbum(id: 10)) == nil)
+    }
+
+
+
     // MARK: - Private Functions
 
-    private func makeAlbum(id: Int) -> Album {
+    private func makeAlbum(id: Int, filter: AlbumFilter = .album, title: String? = nil, artist: String = "Artist", type: String = "album", artworkPath: String? = nil) -> Album {
         Album(
             id: id,
-            title: "Album \(id)",
-            artist: "Artist",
-            filter: .album,
-            type: "album",
+            title: title ?? "Album \(id)",
+            artist: artist,
+            filter: filter,
+            type: type,
             genre: nil,
             style: nil,
             year: 2026,
             discCount: 1,
             label: nil,
             isArtworkAvailable: false,
-            artworkPath: nil,
+            artworkPath: artworkPath,
             addedAt: Date(),
             media: nil,
             catalogNumber: nil,
@@ -121,14 +163,14 @@ struct StoreTests {
         )
     }
 
-    private func makeItem(id: Int, albumId: Int?) -> Item {
+    private func makeItem(id: Int, albumId: Int?, title: String? = nil, artist: String = "Artist", entryId: Int? = nil) -> Item {
         Item(
             id: id,
-            entryId: nil,
+            entryId: entryId,
             track: id,
             disc: 1,
-            title: "Track \(id)",
-            artist: "Artist",
+            title: title ?? "Track \(id)",
+            artist: artist,
             duration: .seconds(180),
             format: "FLAC",
             bitrate: 1000,
