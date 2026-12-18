@@ -33,16 +33,19 @@ enum OfflineStorage {
 
     /// Removes what's left over from failed or interrupted downloads: records without a file (see
     /// `Store.cleanUp(keepingFilenames:)`) and files in `directory` without a record.
-    static func cleanUp(directory: URL, store: Store) async throws {
+    /// - Parameter keepingPendingFilenames: Files of downloads that aren't stored yet, which are kept.
+    ///   Asked after listing the folder, so a download that finishes in between is kept too.
+    static func cleanUp(directory: URL, store: Store, keepingPendingFilenames: @Sendable () async -> Set<String> = { [] }) async throws {
         let fileManager = FileManager.default
 
         let filenames = try fileManager.fileExists(atPath: directory.path(percentEncoded: false))
             ? Set(fileManager.contentsOfDirectory(atPath: directory.path(percentEncoded: false)))
             : []
 
+        let pendingFilenames = await keepingPendingFilenames()
         let usedFilenames = try await store.cleanUp(keepingFilenames: filenames)
 
-        for filename in filenames.subtracting(usedFilenames) {
+        for filename in filenames.subtracting(usedFilenames).subtracting(pendingFilenames) {
             try? fileManager.removeItem(at: directory.appendingPathComponent(filename))
         }
     }

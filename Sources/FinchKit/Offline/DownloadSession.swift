@@ -15,6 +15,24 @@ public protocol DownloadSession: AnyObject, Sendable {
     /// Downloads the item's file from `url`, validates it, and moves it to `localURL`.
     /// Returns once the file is at `localURL`; cancelling the calling task cancels the download.
     func download(_ item: Item, from url: URL, to localURL: URL, onProgress: @escaping @Sendable (Double) -> Void) async throws
+
+    /// The items of downloads that are still running, for example from before the app was relaunched.
+    func runningDownloads() async -> [Item]
+
+    /// Waits for the running download of the item (see `runningDownloads()`) to finish.
+    /// Throws `DownloadSessionError.notRunning` when it isn't running (anymore).
+    func waitForDownload(of item: Item, onProgress: @escaping @Sendable (Double) -> Void) async throws
+
+    /// Filenames of downloads that are running, or finished but not stored yet: their files must be kept.
+    func pendingFilenames() async -> Set<String>
+
+    /// Sets the handler for downloads that finished without a caller waiting for them (for example after the
+    /// app was relaunched): it should store the item, whose file is at `filename` in the offline items folder.
+    func setFinishedWithoutCallerHandler(_ handler: @escaping @Sendable (Item, String) async -> Void)
+}
+
+public enum DownloadSessionError: Error {
+    case notRunning
 }
 
 
@@ -82,4 +100,20 @@ public final class ForegroundDownloadSession: DownloadSession {
 
         try DownloadedFile.validateAndMove(from: tempURL, response: response, to: localURL)
     }
+
+    // Downloads don't outlive the app, so there's never a running download to wait for.
+
+    public func runningDownloads() async -> [Item] {
+        []
+    }
+
+    public func waitForDownload(of item: Item, onProgress: @escaping @Sendable (Double) -> Void) async throws {
+        throw DownloadSessionError.notRunning
+    }
+
+    public func pendingFilenames() async -> Set<String> {
+        []
+    }
+
+    public func setFinishedWithoutCallerHandler(_ handler: @escaping @Sendable (Item, String) async -> Void) {}
 }

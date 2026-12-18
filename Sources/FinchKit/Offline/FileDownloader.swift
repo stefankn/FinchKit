@@ -67,12 +67,24 @@ public class FileDownloader {
         guard OfflineStorage.prepare(), let offlineItemsPath = URL.offlineItemsPath else { return }
 
         let store = store
+        let downloadSession = downloadSession
         cleanUpTask = Task {
             do {
-                try await OfflineStorage.cleanUp(directory: offlineItemsPath, store: store)
+                try await OfflineStorage.cleanUp(directory: offlineItemsPath, store: store, keepingPendingFilenames: { await downloadSession.pendingFilenames() })
             } catch {
                 print("Failed to clean up offline storage: \(error)")
             }
+        }
+
+        // Downloads that finished while the app wasn't running (or before anyone waited for them).
+        // Stored after the clean up, which keeps their files in the meantime (see `pendingFilenames()`).
+        downloadSession.setFinishedWithoutCallerHandler { [weak self] item, filename in
+            await self?.storeDownloadFinishedWithoutCaller(item, filename: filename)
+        }
+
+        Task {
+            await cleanUpTask?.value
+            await adoptRunningDownloads()
         }
         #endif
     }
@@ -235,7 +247,69 @@ public class FileDownloader {
 
 
     // MARK: - Private Functions
-    
+
+    /// Stores the downloaded item, whose file is at `filename` in the offline items folder.
+    /// Removes the file when the item can't be stored, or the download was cancelled in the meantime.
+    private func storeDownloadedItem(_ item: Item, filename: String) async throws -> Item {
+        do {
+            // Cancelled while the file was being moved, or the album was deleted in the meantime:
+            // don't keep a file that isn't stored.
+            try Task.checkCancellation()
+            let offlineItem = try await store.createOfflineItem(for: item, filename: filename)
+            storageRevision += 1
+
+            return offlineItem
+        } catch {
+            try? removeFiles(named: [filename])
+            throw error
+        }
+    }
+
+    private func storeDownloadFinishedWithoutCaller(_ item: Item, filename: String) async {
+        await cleanUpTask?.value
+
+        do {
+            _ = try await storeDownloadedItem(item, filename: filename)
+        } catch {
+            print("Failed to store \(item.artist) - \(item.title), downloaded in the background: \(error)")
+        }
+    }
+
+    /// Tracks downloads that are still running from before the app was relaunched, like downloads
+    /// started now: with progress, "Cancel download", and storing the item when it's done.
+    private func adoptRunningDownloads() async {
+        for item in await downloadSession.runningDownloads() where tasks[item.id] == nil {
+            let filename = "\(item.id).\(item.format.lowercased())"
+
+            let task = Task {
+                downloadsInProgress[item.id] = 0
+                defer { downloadsInProgress.removeValue(forKey: item.id) }
+
+                do {
+                    try await downloadSession.waitForDownload(of: item) { progress in
+                        Task { @MainActor in self.updateProgress(progress, for: item) }
+                    }
+                } catch DownloadSessionError.notRunning {
+                    // Finished in the meantime, and stored by the finished-without-caller handler.
+                    guard let offlineItem = try await store.offlineItem(for: item) else { throw DownloadSessionError.notRunning }
+                    return offlineItem
+                }
+
+                return try await storeDownloadedItem(item, filename: filename)
+            }
+
+            tasks[item.id] = Download(albumId: item.albumId, task: task)
+
+            Task {
+                _ = await task.result
+
+                if tasks[item.id]?.task == task {
+                    tasks.removeValue(forKey: item.id)
+                }
+            }
+        }
+    }
+
     private func download(_ item: Item) async throws -> Item {
         // Already downloading this item (for example after a quick second tap): wait for that download.
         if let existingTask = tasks[item.id]?.task {
@@ -268,18 +342,7 @@ public class FileDownloader {
                 Task { @MainActor in self.updateProgress(progress, for: item) }
             }
 
-            do {
-                // Cancelled while the file was being moved, or the album was deleted in the meantime:
-                // don't keep a file that isn't stored.
-                try Task.checkCancellation()
-                let offlineItem = try await store.createOfflineItem(for: item, filename: filename)
-                storageRevision += 1
-
-                return offlineItem
-            } catch {
-                try? FileManager.default.removeItem(at: localURL)
-                throw error
-            }
+            return try await storeDownloadedItem(item, filename: filename)
         }
         
         tasks[item.id] = Download(albumId: item.albumId, task: task)

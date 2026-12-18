@@ -32,6 +32,7 @@ struct FileDownloaderTests {
         Container.shared.reset()
         Container.shared.finchClient.register { client }
         Container.shared.store.register { store }
+        Container.shared.downloadSession.register { ForegroundDownloadSession() }
     }
 
 

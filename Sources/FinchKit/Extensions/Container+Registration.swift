@@ -22,7 +22,14 @@ public extension Container {
     }
 
     var downloadSession: Factory<any DownloadSession> {
-        Factory(self) { ForegroundDownloadSession() }.singleton
+        Factory(self) {
+            #if os(iOS)
+            // Keeps downloading while the app is suspended. Only one session per identifier may exist.
+            BackgroundDownloadSession(directory: URL.offlineItemsPath ?? FileManager.default.temporaryDirectory)
+            #else
+            ForegroundDownloadSession()
+            #endif
+        }.singleton
     }
     
     var playlistEventCenter: Factory<PlaylistEventCenter> {
