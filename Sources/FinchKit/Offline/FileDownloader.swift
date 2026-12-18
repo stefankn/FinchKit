@@ -195,14 +195,7 @@ public class FileDownloader {
                 throw error
             }
 
-            try fileManager.createDirectory(at: offlineItemsPath, withIntermediateDirectories: true)
-
-            if fileManager.fileExists(atPath: localURL.path()) {
-                try fileManager.removeItem(at: localURL)
-            }
-
-            try fileManager.copyItem(at: tempURL, to: localURL)
-            try fileManager.removeItem(at: tempURL)
+            try Self.moveDownloadedFile(from: tempURL, to: localURL)
 
             do {
                 // Cancelled while the file was being moved, or the album was deleted in the meantime:
@@ -224,6 +217,25 @@ public class FileDownloader {
             try await task.value
         } onCancel: {
             task.cancel()
+        }
+    }
+
+    /// Moves a downloaded temporary file to its offline location, replacing an existing file
+    /// and creating the folder when needed. Removes the temporary file when this fails.
+    nonisolated static func moveDownloadedFile(from tempURL: URL, to localURL: URL) throws {
+        let fileManager = FileManager.default
+
+        do {
+            try fileManager.createDirectory(at: localURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+            if fileManager.fileExists(atPath: localURL.path()) {
+                try fileManager.removeItem(at: localURL)
+            }
+
+            try fileManager.moveItem(at: tempURL, to: localURL)
+        } catch {
+            try? fileManager.removeItem(at: tempURL)
+            throw error
         }
     }
 
