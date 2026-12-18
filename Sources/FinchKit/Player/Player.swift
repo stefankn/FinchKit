@@ -35,7 +35,14 @@ public final class Player {
 
     private let player = AVQueuePlayer()
     private var assetMapping: Set<Asset> = []
+    /// Loads the upcoming items, see `loadNext()`.
     private var loadQueueTask: Task<Void, Never>?
+
+    /// Loads the current item of a new queue, see `loadQueue(_:restorePlaybackPosition:startPosition:autoplay:)`.
+    private var loadCurrentTask: Task<Void, Never>?
+
+    /// Goes up with every queue that's loaded, so a load can tell whether a newer one replaced it.
+    private var loadGeneration = 0
     private var playbackPositionObservationToken: Any?
     private var subscriptions: Set<AnyCancellable> = []
     
@@ -242,7 +249,8 @@ public final class Player {
     
     public func clearQueue() {
         guard queue != nil else { return }
-        
+
+        loadCurrentTask?.cancel()
         loadQueueTask?.cancel()
         player.pause()
         
@@ -318,12 +326,20 @@ public final class Player {
             UserDefaults.standard.remove(for: .playbackPosition)
         }
         
-        Task {
+        loadCurrentTask?.cancel()
+        loadGeneration += 1
+        let generation = loadGeneration
+
+        loadCurrentTask = Task {
             await refreshArtworkURL()
+            guard isCurrentLoad(generation) else { return }
 
             // The current item may not be playable (for example in offline mode when it isn't downloaded),
             // start at the first item that is.
-            guard let loadedItem = await loadFirstPlayableItem(of: [queue.current] + queue.nextItems) else {
+            let loadedItem = await loadFirstPlayableItem(of: [queue.current] + queue.nextItems)
+            guard isCurrentLoad(generation) else { return }
+
+            guard let loadedItem else {
                 clearQueue()
                 return
             }
@@ -338,26 +354,41 @@ public final class Player {
             } else if isCurrentItemLoaded, let startPosition, startPosition > .zero {
                 await seek(to: startPosition)
             }
-            
-            if autoplay {
+
+            if autoplay, isCurrentLoad(generation) {
                 play()
             }
         }
     }
-    
+
+    /// Whether a queue load is still wanted: it's cancelled by `clearQueue()`, and replaced by a newer queue.
+    private func isCurrentLoad(_ generation: Int) -> Bool {
+        !Task.isCancelled && generation == loadGeneration
+    }
+
+    /// Loads the upcoming items that aren't in the player yet. On iOS all of them, so the player moves on to
+    /// the next track while the app is in the background; elsewhere only the next one.
     private func loadNext() {
-        guard let queue else { return }
-        
-        #if os(iOS)
-        loadQueueTask = Task.detached {
-            for item in queue.nextItems {
-                await self.load(item)
+        // Without a current item the queue is still being loaded, which loads the next items when it's done.
+        guard let queue, player.currentItem != nil else { return }
+
+        loadQueueTask?.cancel()
+
+        let queuedItems = player.items().dropFirst().compactMap{ item(for: $0) }
+        var items = Queue.itemsToLoad(nextItems: queue.nextItems, queuedItems: queuedItems)
+
+        #if !os(iOS)
+        items = queuedItems.isEmpty ? Array(items.prefix(1)) : []
+        #endif
+
+        guard !items.isEmpty else { return }
+
+        loadQueueTask = Task {
+            for item in items {
+                guard !Task.isCancelled else { return }
+                await load(item)
             }
         }
-        #else
-        guard let nextItem = queue.nextItems.first else { return }
-        loadQueueTask = Task.detached{ await self.load(nextItem) }
-        #endif
     }
     
     private func playerItemUpdated(_ playerItem: AVPlayerItem?) {
@@ -378,6 +409,8 @@ public final class Player {
     /// Loads the first item that can be played, and returns it.
     private func loadFirstPlayableItem(of items: [Item]) async -> Item? {
         for item in items {
+            guard !Task.isCancelled else { return nil }
+
             if await load(item) {
                 return item
             }
@@ -386,19 +419,21 @@ public final class Player {
         return nil
     }
 
-    /// Inserts the item in the player, and returns whether it could be.
+    /// Inserts the item in the player, and returns whether it could be. Nothing is inserted once the task is cancelled.
     @discardableResult private func load(_ item: Item) async -> Bool {
         do {
             // Ask the store rather than trusting the (possibly saved) queued item: its download may have
             // been deleted or added since it was queued. A file that failed to play is treated as missing.
             let offlineItem = itemsWithUnplayableFile.contains(item.id) ? nil : try? await store.offlineItem(for: item)
+            guard !Task.isCancelled else { return false }
+
             let finchClient = finchClient
 
             let url = try await PlaybackSource.url(offlineItem: offlineItem, isOfflineModeEnabled: isOfflineModeEnabled) {
                 try await finchClient.streamURL(for: item)
             }
 
-            guard let url else { return false }
+            guard let url, !Task.isCancelled else { return false }
 
             let asset = AVURLAsset(url: url)
             let playerItem = AVPlayerItem(asset: asset)
