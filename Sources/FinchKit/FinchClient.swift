@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import OSLog
 
 public actor FinchClient: Client {
     
@@ -404,7 +405,7 @@ public actor FinchClient: Client {
                 do {
                     try await offlineArtwork.download(from: url, for: albumId)
                 } catch {
-                    print("Failed to download the cover of album \(albumId): \(error)")
+                    Logger.network.error("Failed to download the cover of album \(albumId, privacy: .private): \(String(describing: error), privacy: .public)")
                 }
             }
         }
@@ -421,7 +422,7 @@ public actor FinchClient: Client {
         do {
             try await update(store)
         } catch {
-            print("Failed to update offline playlists: \(error)")
+            Logger.network.error("Failed to update offline playlists: \(String(describing: error), privacy: .public)")
         }
     }
     
@@ -456,7 +457,7 @@ public actor FinchClient: Client {
         do {
             try await refresh(store)
         } catch {
-            print("Failed to refresh offline versions: \(error)")
+            Logger.network.error("Failed to refresh offline versions: \(String(describing: error), privacy: .public)")
         }
     }
     

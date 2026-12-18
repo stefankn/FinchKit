@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import OSLog
 
 /// Manages the folder that holds downloaded items.
 enum OfflineStorage {
@@ -26,7 +27,7 @@ enum OfflineStorage {
             try prepareDirectory(at: offlineItemsPath)
             return true
         } catch {
-            print("Failed to prepare offline storage: \(error)")
+            Logger.offline.error("Failed to prepare offline storage: \(String(describing: error), privacy: .public)")
             return false
         }
     }

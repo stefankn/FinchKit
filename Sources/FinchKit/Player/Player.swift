@@ -6,6 +6,7 @@
 //
 
 import Combine
+import OSLog
 import MediaPlayer
 import Factory
 import FinchProtocol
@@ -453,7 +454,7 @@ public final class Player {
     private func playerItemUpdated(_ playerItem: AVPlayerItem?) {
         guard let item = item(for: playerItem) else { return }
         
-        print("item update, \(item.artist) - \(item.title)")
+        Logger.player.debug("Player item changed to \(item.artist, privacy: .private) - \(item.title, privacy: .private)")
         
         queue?.select(item)
         loadNext()
@@ -541,7 +542,7 @@ public final class Player {
 
             return true
         } catch {
-            print(error)
+            Logger.player.error("Failed to load \(item.artist, privacy: .private) - \(item.title, privacy: .private) into the player: \(String(describing: error), privacy: .public)")
             return false
         }
     }
@@ -589,7 +590,7 @@ public final class Player {
         guard let queue, queue.context.items.contains(where: { $0.queueIdentity == item.queueIdentity }) else { return }
         
         let error = playerItem.error.map{ "\($0)" } ?? "unknown error"
-        print("Failed to play the downloaded file of \(item.artist) - \(item.title) (\(item.offlineFilename ?? "?")): \(error)")
+        Logger.player.error("Failed to play the downloaded file of \(item.artist, privacy: .private) - \(item.title, privacy: .private) (\(item.offlineFilename ?? "?", privacy: .private)): \(error, privacy: .public)")
         
         itemsWithUnplayableFile.insert(item.id)
         
@@ -624,7 +625,7 @@ public final class Player {
         guard let queue, queue.context.items.contains(where: { $0.queueIdentity == item.queueIdentity }) else { return }
         
         let failure = StreamFailure(error)
-        print("Failed to stream \(item.artist) - \(item.title) (\(failure)): \(error.map{ "\($0)" } ?? "unknown error")")
+        Logger.player.error("Failed to stream \(item.artist, privacy: .private) - \(item.title, privacy: .private) (\(String(describing: failure), privacy: .public)): \(error.map{ "\($0)" } ?? "unknown error", privacy: .public)")
         
         switch failure {
         case .serverUnreachable:
@@ -824,7 +825,7 @@ public final class Player {
                 (data, _) = try await URLSession.shared.data(for: URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad))
             } catch {
                 if !error.isCancellation {
-                    print("Failed to load the artwork of \(album.title): \(error)")
+                    Logger.player.error("Failed to load the artwork of \(album.title, privacy: .private): \(String(describing: error), privacy: .public)")
                 }
                 data = nil
             }
@@ -885,7 +886,7 @@ public final class Player {
                 try await remoteControlServer.start { [weak self] message in
                     guard let self else { return nil }
                     
-                    print("Received message: \(message)")
+                    Logger.player.debug("Received remote control message: \(String(describing: message), privacy: .private)")
                     
                     switch message {
                     case .nowPlayingInfo:
@@ -941,7 +942,7 @@ public final class Player {
                     }
                 }
             } catch {
-                print(error)
+                Logger.player.error("Remote control server stopped: \(String(describing: error), privacy: .public)")
             }
         }
     }

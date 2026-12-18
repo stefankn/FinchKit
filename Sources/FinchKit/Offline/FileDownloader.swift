@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import OSLog
 import Factory
 
 @MainActor
@@ -96,7 +97,7 @@ public class FileDownloader {
                 try await OfflineStorage.cleanUp(directory: offlineItemsDirectory, store: store, keepingPendingFilenames: { await downloadSession.pendingFilenames() })
                 offlineArtwork?.cleanUp(keeping: try await store.offlineAlbumIds())
             } catch {
-                print("Failed to clean up offline storage: \(error)")
+                Logger.offline.error("Failed to clean up offline storage: \(String(describing: error), privacy: .public)")
             }
         }
 
@@ -158,7 +159,7 @@ public class FileDownloader {
                                 return (item.id, .skipped)
                             }
 
-                            print("Failed to download \(item.artist) - \(item.title): \(error)")
+                            Logger.offline.error("Failed to download \(item.artist, privacy: .private) - \(item.title, privacy: .private): \(String(describing: error), privacy: .public)")
                             return (item.id, .failed)
                         }
                     }
@@ -330,7 +331,7 @@ public class FileDownloader {
         do {
             try await offlineArtwork.download(from: url, for: album.id)
         } catch {
-            print("Failed to download the cover of \(album.artist) - \(album.title): \(error)")
+            Logger.offline.error("Failed to download the cover of \(album.artist, privacy: .private) - \(album.title, privacy: .private): \(String(describing: error), privacy: .public)")
         }
     }
 
@@ -363,7 +364,7 @@ public class FileDownloader {
         do {
             _ = try await storeDownloadedItem(item, filename: filename)
         } catch {
-            print("Failed to store \(item.artist) - \(item.title), downloaded in the background: \(error)")
+            Logger.offline.error("Failed to store \(item.artist, privacy: .private) - \(item.title, privacy: .private), downloaded in the background: \(String(describing: error), privacy: .public)")
         }
     }
 
