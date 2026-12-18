@@ -43,12 +43,12 @@ actor ClientStub: Client {
 
     func connect(to url: URL) async throws { unexpectedCall() }
     func disconnect() { unexpectedCall() }
-    func getAlbums(filter: AlbumFilter, sorting: Sorting, limit: Int) async throws -> Pager<Album, AlbumFilter> { unexpectedCall() }
+    func getAlbums(filter: AlbumFilter, sorting: Sorting, limit: Int, source: LibrarySource) async throws -> Pager<Album, AlbumFilter> { unexpectedCall() }
     func getAlbum(for id: Int) async throws -> Album { unexpectedCall() }
     func getNextPage(_ pager: Pager<Album, AlbumFilter>) async throws -> Pager<Album, AlbumFilter> { unexpectedCall() }
     func getItems(for album: Album) async throws -> [Item] { unexpectedCall() }
     func getEntries(for playlist: Playlist) async throws -> [PlaylistEntry] { unexpectedCall() }
-    func getSingletons(filter: SingletonFilter?, sorting: Sorting, limit: Int) async throws -> Pager<Item, SingletonFilter> { unexpectedCall() }
+    func getSingletons(filter: SingletonFilter?, sorting: Sorting, limit: Int, source: LibrarySource) async throws -> Pager<Item, SingletonFilter> { unexpectedCall() }
     func getNextPage(_ pager: Pager<Item, SingletonFilter>) async throws -> Pager<Item, SingletonFilter> { unexpectedCall() }
     func path(for album: Album) async throws -> String { unexpectedCall() }
     func delete(_ album: Album, deleteFiles: Bool) async throws { unexpectedCall() }

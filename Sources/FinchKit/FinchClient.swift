@@ -84,8 +84,8 @@ public actor FinchClient: Client {
         url = nil
     }
     
-    public func getAlbums(filter: AlbumFilter, sorting: Sorting, limit: Int) async throws -> Pager<Album, AlbumFilter> {
-        if isOfflineModeEnabled {
+    public func getAlbums(filter: AlbumFilter, sorting: Sorting, limit: Int, source: LibrarySource) async throws -> Pager<Album, AlbumFilter> {
+        if isOfflineModeEnabled || source == .downloads {
             let offlineAlbums = try await store.getOfflineAlbums(filter: filter, sorting: sorting)
             return Pager(items: offlineAlbums, total: offlineAlbums.count, limit: offlineAlbums.count, page: 1, filter: filter, sorting: sorting)
         } else {
@@ -153,8 +153,8 @@ public actor FinchClient: Client {
         return entries
     }
     
-    public func getSingletons(filter: SingletonFilter?, sorting: Sorting, limit: Int) async throws -> Pager<Item, SingletonFilter> {
-        if isOfflineModeEnabled {
+    public func getSingletons(filter: SingletonFilter?, sorting: Sorting, limit: Int, source: LibrarySource) async throws -> Pager<Item, SingletonFilter> {
+        if isOfflineModeEnabled || source == .downloads {
             let offlineItems = try await store.getOfflineSingletons(filter: filter, sorting: sorting)
             return Pager(items: offlineItems, total: offlineItems.count, limit: offlineItems.count, page: 1, filter: filter, sorting: sorting)
         } else {
