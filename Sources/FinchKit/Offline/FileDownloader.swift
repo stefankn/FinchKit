@@ -143,7 +143,7 @@ public class FileDownloader {
                         } catch where !Task.isCancelled {
                             // Only this item failed or was cancelled (for example from its own menu),
                             // keep downloading the rest of the album.
-                            if Self.isCancellation(error) {
+                            if error.isCancellation {
                                 return (item.id, .skipped)
                             }
 
@@ -413,10 +413,6 @@ public class FileDownloader {
         }
     }
 
-    private nonisolated static func isCancellation(_ error: any Error) -> Bool {
-        error is CancellationError || (error as? URLError)?.code == .cancelled
-    }
-    
     private func cancelDownloads<Success>(_ tasks: [Task<Success, any Error>]) async {
         tasks.forEach{ $0.cancel() }
 

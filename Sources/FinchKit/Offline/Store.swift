@@ -31,10 +31,6 @@ public actor Store {
         
         do {
             container = try ModelContainer(for: OfflineItem.self, OfflinePlaylist.self, configurations: configuration)
-            
-            if let url = container.configurations.first?.url {
-                print("Store URL: \(url)")
-            }
         } catch {
             fatalError("Failed to create container, \(error)")
         }
@@ -100,7 +96,7 @@ public actor Store {
         let context = ModelContext(container)
         let itemId = item.id
         
-        return try context.fetch(FetchDescriptor<OfflineItem>(predicate: #Predicate{ $0.id == itemId })).first != nil
+        return try context.fetchCount(FetchDescriptor<OfflineItem>(predicate: #Predicate{ $0.id == itemId })) > 0
     }
 
     /// The stored offline version of the item, or `nil` when it isn't available offline.
@@ -122,7 +118,7 @@ public actor Store {
         let context = ModelContext(container)
         let albumId = album.id
         
-        return try context.fetch(FetchDescriptor<OfflineAlbum>(predicate: #Predicate{ $0.id == albumId })).first != nil
+        return try context.fetchCount(FetchDescriptor<OfflineAlbum>(predicate: #Predicate{ $0.id == albumId })) > 0
     }
     
     /// Deletes the offline item and returns its filename, or `nil` when the item wasn't stored.
