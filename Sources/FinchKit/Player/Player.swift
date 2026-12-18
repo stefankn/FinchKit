@@ -42,7 +42,9 @@ public final class Player {
 
     /// Goes up with every queue that's loaded, so a load can tell whether a newer one replaced it.
     private var loadGeneration = 0
-    private var playbackPositionObservationToken: Any?
+
+    /// The time observer, remote-command handlers and event listener, removed when the player is freed.
+    private let registrations = Registrations()
     private var subscriptions: Set<AnyCancellable> = []
     
     /// Watches player items that play a downloaded file for failures, see `observeFailures(of:item:)`.
@@ -110,7 +112,8 @@ public final class Player {
         
         player
             .publisher(for: \.timeControlStatus)
-            .assign(to: \.status, on: self)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.status = $0 }
             .store(in: &subscriptions)
         
         player
@@ -127,13 +130,15 @@ public final class Player {
             .sink { [weak self] in self?.playerItemFinished($0) }
             .store(in: &subscriptions)
 
-        Task {
-            for await duration in player.periodicTimes {
-                self.currentPlaybackPosition = duration
+        let timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 10), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated {
+                guard let self else { return }
                 
-                await storePlaybackPosition()
+                self.currentPlaybackPosition = .seconds(time.seconds)
+                self.storePlaybackPosition()
             }
         }
+        registrations.timeObserver = (player, timeObserver)
         
         #if os(macOS)
         startEventListener()
@@ -203,7 +208,7 @@ public final class Player {
     @discardableResult public func seek(to duration: Duration) async -> Bool {
         let isSuccess = await player.seek(to: duration)
         if isSuccess {
-            await self.storePlaybackPosition(isExact: true)
+            storePlaybackPosition(isExact: true)
         }
         
         await updateInfoCenter()
@@ -564,7 +569,7 @@ public final class Player {
         }
     }
     
-    private func storePlaybackPosition(isExact: Bool = false) async {
+    private func storePlaybackPosition(isExact: Bool = false) {
         if let currentPlaybackPosition {
             if isExact || Int(currentPlaybackPosition.seconds) % 10 == 0 {
                 UserDefaults.standard.set(Int(currentPlaybackPosition.seconds), for: .playbackPosition)
@@ -653,34 +658,36 @@ public final class Player {
     
     private func setupRemoteControl() {
         let commandCenter = MPRemoteCommandCenter.shared()
-        commandCenter.playCommand.addTarget { _ in
-            self.play()
-            return .success
-        }
-        commandCenter.pauseCommand.addTarget { _ in
-            self.pause()
-            return .success
-        }
-        commandCenter.changePlaybackPositionCommand.addTarget { event in
+        
+        addTarget(to: commandCenter.playCommand) { player, _ in player.play() }
+        addTarget(to: commandCenter.pauseCommand) { player, _ in player.pause() }
+        addTarget(to: commandCenter.changePlaybackPositionCommand) { player, event in
             if let event = event as? MPChangePlaybackPositionCommandEvent {
-                Task { await self.seek(to: .seconds(event.positionTime)) }
+                Task { await player.seek(to: .seconds(event.positionTime)) }
             }
+        }
+        addTarget(to: commandCenter.previousTrackCommand) { player, _ in player.previous() }
+        addTarget(to: commandCenter.nextTrackCommand) { player, _ in player.next() }
+    }
+    
+    /// Adds a handler that doesn't keep the player in memory, and is removed when the player is freed.
+    private func addTarget(to command: MPRemoteCommand, handler: @escaping (Player, MPRemoteCommandEvent) -> Void) {
+        let token = command.addTarget { [weak self] event in
+            guard let self else { return .commandFailed }
+            
+            handler(self, event)
             return .success
         }
-        commandCenter.previousTrackCommand.addTarget { event in
-            self.previous()
-            return .success
-        }
-        commandCenter.nextTrackCommand.addTarget { event in
-            self.next()
-            return .success
-        }
+        
+        registrations.remoteCommands.append((command, token))
     }
     
     private func startEventListener() {
-        Task {
+        // Weak here too: the inner handler's weak capture would otherwise make this task hold the player.
+        registrations.eventListener = Task { [weak self, remoteControlServer] in
             do {
-                try await remoteControlServer.start { message in
+                try await remoteControlServer.start { [weak self] message in
+                    guard let self else { return nil }
                     
                     print("Received message: \(message)")
                     
@@ -740,6 +747,40 @@ public final class Player {
             } catch {
                 print(error)
             }
+        }
+    }
+}
+
+
+
+// MARK: - Registrations
+
+extension Player {
+    
+    /// Removes the player's time observer and remote-command handlers, and stops its event listener, when
+    /// the player is freed. A separate object, as the player's main actor `deinit` can't reach its properties.
+    private final class Registrations: @unchecked Sendable {
+        
+        // MARK: - Properties
+        
+        var timeObserver: (player: AVPlayer, token: Any)?
+        var remoteCommands: [(command: MPRemoteCommand, token: Any)] = []
+        var eventListener: Task<Void, Never>?
+        
+        
+        
+        // MARK: - Construction
+        
+        deinit {
+            if let timeObserver {
+                timeObserver.player.removeTimeObserver(timeObserver.token)
+            }
+            
+            for (command, token) in remoteCommands {
+                command.removeTarget(token)
+            }
+            
+            eventListener?.cancel()
         }
     }
 }
