@@ -12,7 +12,7 @@ extension Player {
         
         // MARK: - Types
         
-        public enum Context: Codable, Sendable {
+        public enum Context: Codable, Equatable, Sendable {
             case album(Album, items: [Item])
             case playlist(Playlist, items: [Item])
             case singleton([Item])

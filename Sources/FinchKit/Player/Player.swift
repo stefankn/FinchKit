@@ -73,7 +73,7 @@ public final class Player {
     public private(set) var queue: Queue? {
         didSet {
             Task { await updateInfoCenter() }
-            UserDefaults.standard.set(queue, for: .queue)
+            Queue.save(queue, replacing: oldValue)
         }
     }
     
@@ -147,7 +147,7 @@ public final class Player {
         if let initialQueue {
             queue = initialQueue
             Task { await refreshArtworkURL() }
-        } else if let queue = UserDefaults.standard.object(Queue.self, for: .queue) {
+        } else if let queue = Queue.saved() {
             loadQueue(queue, restorePlaybackPosition: true)
         }
     }
