@@ -253,6 +253,32 @@ public final class Player {
         artworkURL = nil
     }
     
+    /// Keeps the queue when the app goes offline or back online. Offline, a downloaded current track plays
+    /// on and a streamed one is replaced by the first downloaded track from there (the queue is cleared
+    /// when there's none). Either way the next tracks are loaded again, leaving out those that can't play now.
+    public func offlineStateChanged() {
+        guard let queue else { return }
+
+        let currentPlayerItem = player.currentItem
+        let isPlayingFile = (currentPlayerItem?.asset as? AVURLAsset)?.url.isFileURL == true
+
+        if offlineState.isOffline && !isPlayingFile {
+            // A track downloaded since it started streaming continues from its file, at the same position.
+            let position = currentPlayerItem?.currentTime().seconds
+            let wasPlaying = player.rate > 0 || status != .paused
+
+            loadQueueTask?.cancel()
+            removeAllPlayerItems()
+            loadQueue(
+                Queue(context: queue.context, initialItem: queue.current),
+                startPosition: position.flatMap { $0.isFinite ? .seconds($0) : nil },
+                autoplay: wasPlaying
+            )
+        } else {
+            updatePlayerItems()
+        }
+    }
+
     public func updateQueue(for item: Item) {
         guard let queue else { return }
         
