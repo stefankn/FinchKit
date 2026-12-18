@@ -110,6 +110,7 @@ extension OfflineModeTests {
         // MARK: - Private Properties
 
         private let directory = FileManager.default.temporaryDirectory.appendingPathComponent("OfflineArtworkClientTests-\(UUID().uuidString)")
+        private let offlineState = OfflineState()
 
 
 
@@ -120,7 +121,7 @@ extension OfflineModeTests {
             defer { try? FileManager.default.removeItem(at: directory) }
             let artwork = OfflineArtwork(directory: directory)
             try artwork.save(Data("cover".utf8), for: 1)
-            let client = FinchClient(store: Store(inMemory: true), offlineArtwork: artwork)
+            let client = FinchClient(store: Store(inMemory: true), offlineState: offlineState, offlineArtwork: artwork)
             let album = Album.fixture(id: 1).withArtwork()
 
             try await withOfflineMode(isOfflineModeEnabled) {
@@ -133,7 +134,7 @@ extension OfflineModeTests {
         }
 
         @Test func coverThatIsNotStoredIsNotAFileOffline() async throws {
-            let client = FinchClient(store: Store(inMemory: true), offlineArtwork: OfflineArtwork(directory: directory))
+            let client = FinchClient(store: Store(inMemory: true), offlineState: offlineState, offlineArtwork: OfflineArtwork(directory: directory))
             let album = Album.fixture(id: 1).withArtwork()
 
             try await withOfflineMode(true) {
@@ -145,7 +146,7 @@ extension OfflineModeTests {
             defer { try? FileManager.default.removeItem(at: directory) }
             let artwork = OfflineArtwork(directory: directory)
             try artwork.save(Data("cover".utf8), for: 1)
-            let client = FinchClient(store: Store(inMemory: true), offlineArtwork: artwork)
+            let client = FinchClient(store: Store(inMemory: true), offlineState: offlineState, offlineArtwork: artwork)
 
             try await withOfflineMode(true) {
                 #expect(await client.artworkThumbnailURL(for: Album.fixture(id: 1)) == nil)
@@ -157,9 +158,8 @@ extension OfflineModeTests {
         // MARK: - Private Functions
 
         private func withOfflineMode(_ isEnabled: Bool, _ body: () async throws -> Void) async throws {
-            let wasEnabled = UserDefaults.standard.bool(for: .isOfflineModeEnabled)
-            UserDefaults.standard.set(isEnabled, for: .isOfflineModeEnabled)
-            defer { UserDefaults.standard.set(wasEnabled, for: .isOfflineModeEnabled) }
+            offlineState.setOffline(isEnabled)
+            defer { offlineState.setOffline(false) }
 
             try await body()
         }

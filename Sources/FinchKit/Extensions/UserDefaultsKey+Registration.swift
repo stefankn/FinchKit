@@ -15,5 +15,6 @@ extension UserDefaults.Key {
     static let queue: UserDefaults.Key = "queue"
     static let playbackPosition: UserDefaults.Key = "playbackPosition"
     
-    public static let isOfflineModeEnabled: UserDefaults.Key = "isOfflineModeEnabled"
+    /// Keeps the raw value of the earlier `isOfflineModeEnabled` key, so the choice survives the update.
+    static let isOfflineModeForced: UserDefaults.Key = "isOfflineModeEnabled"
 }

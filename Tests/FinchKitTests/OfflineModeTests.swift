@@ -7,6 +7,6 @@
 
 import Testing
 
-/// Groups the suites that switch offline mode, a global flag in `UserDefaults`, so they never run at the same time.
+/// Groups the suites that test offline mode.
 @Suite(.serialized)
 struct OfflineModeTests {}

@@ -14,9 +14,13 @@ public extension Container {
     // MARK: - Properties
     
     var finchClient: Factory<Client> {
-        Factory(self) { FinchClient(store: self.store()) }.singleton
+        Factory(self) { FinchClient(store: self.store(), offlineState: self.offlineState()) }.singleton
     }
     
+    var offlineState: Factory<OfflineState> {
+        Factory(self) { OfflineState() }.singleton
+    }
+
     var store: Factory<Store> {
         Factory(self) { Store() }.singleton
     }

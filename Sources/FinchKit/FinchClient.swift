@@ -27,8 +27,10 @@ public actor FinchClient: Client {
     private var playlistsRefreshTask: Task<Void, Never>?
     private var playlistsRefreshedAt: Date?
     
+    private let offlineState: OfflineState
+
     private var isOfflineModeEnabled: Bool {
-        UserDefaults.standard.bool(for: .isOfflineModeEnabled)
+        offlineState.isOffline
     }
     
     
@@ -51,9 +53,12 @@ public actor FinchClient: Client {
     
     // MARK: - Construction
     
-    /// - Parameter offlineArtwork: Where the covers of downloaded albums are stored; tests pass a temporary folder.
-    public init(store: Store, offlineArtwork: OfflineArtwork? = .default) {
+    /// - Parameters:
+    ///   - offlineState: Whether to use downloaded content only, and where to report requests that didn't reach the server.
+    ///   - offlineArtwork: Where the covers of downloaded albums are stored; tests pass a temporary folder.
+    public init(store: Store, offlineState: OfflineState = OfflineState(), offlineArtwork: OfflineArtwork? = .default) {
         self.store = store
+        self.offlineState = offlineState
         self.offlineArtwork = offlineArtwork
         
         guard let host = UserDefaults.standard.string(for: .host), let url = URL(string: host) else { return }
@@ -553,7 +558,8 @@ public actor FinchClient: Client {
             }
             
             return (data, response)
-        } catch {
+        } catch let error as URLError where error.isServerUnreachable {
+            offlineState.reportConnectionFailure()
             throw error
         }
     }

@@ -181,12 +181,8 @@ extension OfflineModeTests {
         // MARK: - Private Functions
 
         private func withOfflineMode(_ body: (FinchClient, Store) async throws -> Void) async throws {
-            let wasEnabled = UserDefaults.standard.bool(for: .isOfflineModeEnabled)
-            UserDefaults.standard.set(true, for: .isOfflineModeEnabled)
-            defer { UserDefaults.standard.set(wasEnabled, for: .isOfflineModeEnabled) }
-
             let store = Store(inMemory: true)
-            try await body(FinchClient(store: store), store)
+            try await body(FinchClient(store: store, offlineState: OfflineState(isOffline: true)), store)
         }
     }
 }

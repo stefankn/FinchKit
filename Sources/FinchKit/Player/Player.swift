@@ -30,6 +30,9 @@ public final class Player {
     @ObservationIgnored
     @Injected(\.store) private var store
 
+    @ObservationIgnored
+    @Injected(\.offlineState) private var offlineState
+
     private let player = AVQueuePlayer()
     private var assetMapping: Set<Asset> = []
     private var loadQueueTask: Task<Void, Never>?
@@ -44,7 +47,7 @@ public final class Player {
     private var itemsWithUnplayableFile: Set<Item.ID> = []
     
     private var isOfflineModeEnabled: Bool {
-        UserDefaults.standard.bool(for: .isOfflineModeEnabled)
+        offlineState.isOffline
     }
     
     
