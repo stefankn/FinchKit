@@ -177,6 +177,35 @@ public actor Store {
         return Album(offlineAlbum)
     }
 
+    /// Removes records that can't be used: items whose file isn't in `existingFilenames`, items whose album
+    /// is gone, and albums without items. Returns the filenames of the remaining items.
+    func cleanUp(keepingFilenames existingFilenames: Set<String>) throws -> Set<String> {
+        let context = ModelContext(container)
+
+        var deletedItemIds: Set<Int> = []
+        for offlineItem in try context.fetch(FetchDescriptor<OfflineItem>()) {
+            let isFileMissing = !existingFilenames.contains(offlineItem.filename)
+            let isAlbumMissing = offlineItem.albumId != nil && offlineItem.album == nil
+
+            if isFileMissing || isAlbumMissing {
+                deletedItemIds.insert(offlineItem.id)
+                context.delete(offlineItem)
+            }
+        }
+
+        for offlineAlbum in try context.fetch(FetchDescriptor<OfflineAlbum>()) {
+            let hasItems = offlineAlbum.items?.contains{ !deletedItemIds.contains($0.id) } ?? false
+
+            if !hasItems {
+                context.delete(offlineAlbum)
+            }
+        }
+
+        try context.save()
+
+        return Set(try context.fetch(FetchDescriptor<OfflineItem>()).map(\.filename))
+    }
+
     /// Copies the editable fields of the (edited) item into its offline copy.
     /// Returns the updated offline item, or `nil` when the item isn't stored.
     func updateOfflineItem(from item: Item) throws -> Item? {

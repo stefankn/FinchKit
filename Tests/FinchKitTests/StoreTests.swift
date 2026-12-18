@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import SwiftData
 import Testing
 @testable import FinchKit
 
@@ -131,5 +132,41 @@ struct StoreTests {
         let store = Store(inMemory: true)
 
         #expect(try await store.updateOfflineAlbum(from: Album.fixture(id: 10)) == nil)
+    }
+
+    @Test func cleanUpRemovesUnusableRecordsAndKeepsTheRest() async throws {
+        let store = Store(inMemory: true)
+
+        // A complete album and a single, both with files.
+        let album = Album.fixture(id: 10)
+        try await store.createOfflineAlbum(for: album)
+        _ = try await store.createOfflineItem(for: Item.fixture(id: 1, albumId: 10), filename: "1.flac")
+        _ = try await store.createOfflineItem(for: Item.fixture(id: 2, albumId: nil), filename: "2.flac")
+
+        // A single whose file is missing.
+        _ = try await store.createOfflineItem(for: Item.fixture(id: 3, albumId: nil), filename: "3.flac")
+
+        // An album whose only track's file is missing, so it ends up empty.
+        let albumWithoutFiles = Album.fixture(id: 11)
+        try await store.createOfflineAlbum(for: albumWithoutFiles)
+        _ = try await store.createOfflineItem(for: Item.fixture(id: 4, albumId: 11), filename: "4.flac")
+
+        // An empty album.
+        let emptyAlbum = Album.fixture(id: 12)
+        try await store.createOfflineAlbum(for: emptyAlbum)
+
+        // A track whose album is gone (can't be created through the store anymore).
+        let context = ModelContext(await store.container)
+        context.insert(OfflineItem(Item.fixture(id: 5, albumId: 13), filename: "5.flac", album: nil))
+        try context.save()
+
+        let usedFilenames = try await store.cleanUp(keepingFilenames: ["1.flac", "2.flac", "5.flac", "stray.flac"])
+
+        #expect(usedFilenames == ["1.flac", "2.flac"])
+        #expect(try await store.isAvailableOffline(album))
+        #expect(try await store.getOfflineSingletons().map(\.id) == [2])
+        #expect(try await store.isAvailableOffline(albumWithoutFiles) == false)
+        #expect(try await store.isAvailableOffline(emptyAlbum) == false)
+        #expect(try await store.isAvailableOffline(Item.fixture(id: 5, albumId: 13)) == false)
     }
 }

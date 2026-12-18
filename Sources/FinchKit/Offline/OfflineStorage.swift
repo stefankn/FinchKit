@@ -14,8 +14,9 @@ enum OfflineStorage {
 
     /// Prepares the offline items folder: moves downloads from their previous location in Documents,
     /// creates the folder, and excludes it from backups. Call before downloads are used.
-    static func prepare() {
-        guard let offlineItemsPath = URL.offlineItemsPath else { return }
+    /// Returns whether the folder is ready; when it isn't, downloads may still be in their previous location.
+    @discardableResult static func prepare() -> Bool {
+        guard let offlineItemsPath = URL.offlineItemsPath else { return false }
 
         do {
             if let legacyOfflineItemsPath = URL.legacyOfflineItemsPath {
@@ -23,8 +24,37 @@ enum OfflineStorage {
             }
 
             try prepareDirectory(at: offlineItemsPath)
+            return true
         } catch {
             print("Failed to prepare offline storage: \(error)")
+            return false
+        }
+    }
+
+    /// Removes what's left over from failed or interrupted downloads: records without a file (see
+    /// `Store.cleanUp(keepingFilenames:)`) and files in `directory` without a record.
+    static func cleanUp(directory: URL, store: Store) async throws {
+        let fileManager = FileManager.default
+
+        let filenames = try fileManager.fileExists(atPath: directory.path(percentEncoded: false))
+            ? Set(fileManager.contentsOfDirectory(atPath: directory.path(percentEncoded: false)))
+            : []
+
+        let usedFilenames = try await store.cleanUp(keepingFilenames: filenames)
+
+        for filename in filenames.subtracting(usedFilenames) {
+            try? fileManager.removeItem(at: directory.appendingPathComponent(filename))
+        }
+    }
+
+    /// The space the files in `directory` take on disk, or 0 when it doesn't exist.
+    static func size(of directory: URL) -> Int64 {
+        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey]
+
+        guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) else { return 0 }
+
+        return files.reduce(0) { size, file in
+            size + Int64((try? file.resourceValues(forKeys: keys).totalFileAllocatedSize) ?? 0)
         }
     }
 

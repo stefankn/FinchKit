@@ -68,6 +68,42 @@ struct OfflineStorageTests {
         #expect(!FileManager.default.fileExists(atPath: newURL.path(percentEncoded: false)))
     }
 
+    @Test func cleanUpRemovesFilesWithoutRecordAndRecordsWithoutFile() async throws {
+        defer { cleanUp() }
+        let store = Store(inMemory: true)
+        _ = try await store.createOfflineItem(for: Item.fixture(id: 1, albumId: nil), filename: "1.flac")
+        _ = try await store.createOfflineItem(for: Item.fixture(id: 2, albumId: nil), filename: "2.flac")
+        try makeFile(at: newURL.appendingPathComponent("1.flac"), contents: "one")
+        try makeFile(at: newURL.appendingPathComponent("stray.flac"), contents: "stray")
+
+        try await OfflineStorage.cleanUp(directory: newURL, store: store)
+
+        #expect(try FileManager.default.contentsOfDirectory(atPath: newURL.path(percentEncoded: false)) == ["1.flac"])
+        #expect(try await store.getOfflineSingletons().map(\.id) == [1])
+    }
+
+    @Test func cleanUpWithoutFolderRemovesAllRecords() async throws {
+        defer { cleanUp() }
+        let store = Store(inMemory: true)
+        _ = try await store.createOfflineItem(for: Item.fixture(id: 1, albumId: nil), filename: "1.flac")
+
+        try await OfflineStorage.cleanUp(directory: newURL, store: store)
+
+        #expect(try await store.getOfflineSingletons().isEmpty)
+    }
+
+    @Test func sizeAddsUpFiles() throws {
+        defer { cleanUp() }
+        try makeFile(at: newURL.appendingPathComponent("1.flac"), contents: String(repeating: "a", count: 10_000))
+        try makeFile(at: newURL.appendingPathComponent("2.flac"), contents: String(repeating: "b", count: 20_000))
+
+        #expect(OfflineStorage.size(of: newURL) >= 30_000)
+    }
+
+    @Test func sizeOfMissingFolderIsZero() {
+        #expect(OfflineStorage.size(of: newURL) == 0)
+    }
+
 
 
     // MARK: - Private Functions

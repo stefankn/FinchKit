@@ -41,11 +41,18 @@ public class FileDownloader {
     private var tasks: [Item.ID: Download] = [:]
     private var albumTasks: [Album.ID: Task<AlbumDownloadResult, any Error>] = [:]
 
+    /// Cleans up leftovers from earlier launches. Downloads wait for it, so it can't remove a download that's starting.
+    @ObservationIgnored
+    private var cleanUpTask: Task<Void, Never>?
+
     
     
     // MARK: - Properties
     
     public private(set) var downloadsInProgress: [Item.ID: Double] = [:]
+
+    /// Changes whenever a download is stored or deleted, for example to refresh `downloadsSize()`.
+    public private(set) var storageRevision = 0
 
 
 
@@ -55,7 +62,18 @@ public class FileDownloader {
         // Only the iOS app downloads. Skipping this elsewhere also keeps tests (run on macOS)
         // from touching the user's folders.
         #if os(iOS)
-        OfflineStorage.prepare()
+        // Only clean up when the downloads are where the store expects them, otherwise every record
+        // would look like it has no file.
+        guard OfflineStorage.prepare(), let offlineItemsPath = URL.offlineItemsPath else { return }
+
+        let store = store
+        cleanUpTask = Task {
+            do {
+                try await OfflineStorage.cleanUp(directory: offlineItemsPath, store: store)
+            } catch {
+                print("Failed to clean up offline storage: \(error)")
+            }
+        }
         #endif
     }
 
@@ -85,6 +103,8 @@ public class FileDownloader {
 
         // Registered before the first suspension point, so a second call can't start another download.
         let task = Task {
+            await cleanUpTask?.value
+
             if !(try await store.isAvailableOffline(album)) {
                 try await store.createOfflineAlbum(for: album)
             }
@@ -146,6 +166,8 @@ public class FileDownloader {
     }
     
     public func download(_ item: Item, from album: Album? = nil) async throws -> Item {
+        await cleanUpTask?.value
+
         if let album, !(try await store.isAvailableOffline(album)) {
             try await store.createOfflineAlbum(for: album)
         }
@@ -165,6 +187,15 @@ public class FileDownloader {
     public func isDownloading(_ album: Album) -> Bool {
         albumTasks[album.id] != nil
     }
+
+    /// The space downloads take on disk, in bytes.
+    public func downloadsSize() async -> Int64 {
+        guard let offlineItemsPath = URL.offlineItemsPath else { return 0 }
+
+        return await Task.detached(priority: .utility) {
+            OfflineStorage.size(of: offlineItemsPath)
+        }.value
+    }
     
     public func deleteDownload(for item: Item) async throws -> Item {
         // Wait for a download in progress to stop, so it can't store the item after it was deleted.
@@ -175,6 +206,7 @@ public class FileDownloader {
         let filename = try await store.deleteOfflineItem(for: item, keepsEmptyAlbum: keepsEmptyAlbum)
 
         try removeFiles(named: [filename, item.offlineFilename].compactMap{ $0 })
+        storageRevision += 1
 
         var item = item
         item.fileRemoved()
@@ -191,6 +223,7 @@ public class FileDownloader {
         let filenames = try await store.deleteOfflineAlbum(for: album)
 
         try removeFiles(named: filenames + items.compactMap(\.offlineFilename))
+        storageRevision += 1
 
         return items.map{ item in
             var item = item
@@ -217,6 +250,8 @@ public class FileDownloader {
 
         // Registered before the first suspension point, so a second call can't start another download.
         let task = Task {
+            await cleanUpTask?.value
+
             if let offlineItem = try await store.offlineItem(for: item) {
                 return offlineItem
             }
@@ -237,7 +272,10 @@ public class FileDownloader {
                 // Cancelled while the file was being moved, or the album was deleted in the meantime:
                 // don't keep a file that isn't stored.
                 try Task.checkCancellation()
-                return try await store.createOfflineItem(for: item, filename: filename)
+                let offlineItem = try await store.createOfflineItem(for: item, filename: filename)
+                storageRevision += 1
+
+                return offlineItem
             } catch {
                 try? FileManager.default.removeItem(at: localURL)
                 throw error
