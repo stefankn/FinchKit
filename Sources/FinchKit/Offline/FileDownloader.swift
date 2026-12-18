@@ -21,7 +21,7 @@ public class FileDownloader: NSObject, URLSessionTaskDelegate {
     @Injected(\.store) private var store
     
     private var tasks: [Item: Task<Item, any Error>] = [:]
-    private var taskGroups: [Album: ThrowingTaskGroup<Item, any Error>] = [:]
+    private var albumTasks: [Album.ID: Task<[Item], any Error>] = [:]
     private var progressObservationTasks: [Item: Task<Void, Never>] = [:]
     private var initiatedDownloads: [URL: Item] = [:]
     
@@ -48,26 +48,36 @@ public class FileDownloader: NSObject, URLSessionTaskDelegate {
             try await store.createOfflineAlbum(for: album)
         }
         
-        do {
-            let items = try await withThrowingTaskGroup(of: Item.self, returning: [Item].self) { taskGroup in
-                taskGroups[album] = taskGroup
-                
-                items.forEach{ item in taskGroup.addTask{ try await self.download(item) } }
-                
+        let task = Task {
+            try await withThrowingTaskGroup(of: Item.self, returning: [Item].self) { taskGroup in
+                for item in items {
+                    taskGroup.addTask {
+                        do {
+                            return try await self.download(item)
+                        } catch where !Task.isCancelled && Self.isCancellation(error) {
+                            // Only this item was cancelled (for example from its own menu),
+                            // keep downloading the rest of the album.
+                            return item
+                        }
+                    }
+                }
+
                 var updatedItems: [Item] = []
                 for try await result in taskGroup {
                     updatedItems.append(result)
                 }
-                
+
                 return updatedItems
             }
-            
-            taskGroups.removeValue(forKey: album)
-            
-            return items.sorted()
-        } catch {
-            taskGroups.removeValue(forKey: album)
-            throw error
+        }
+
+        albumTasks[album.id] = task
+        defer { albumTasks.removeValue(forKey: album.id) }
+
+        return try await withTaskCancellationHandler {
+            try await task.value.sorted()
+        } onCancel: {
+            task.cancel()
         }
     }
     
@@ -82,6 +92,10 @@ public class FileDownloader: NSObject, URLSessionTaskDelegate {
     public func isDownloading(_ item: Item) -> Bool {
         tasks.keys.contains(where: { $0.id == item.id })
     }
+
+    public func isDownloading(_ album: Album) -> Bool {
+        albumTasks[album.id] != nil
+    }
     
     public func deleteDownload(for item: Item) async throws -> Item {
         try await store.deleteOfflineItem(for: item)
@@ -89,7 +103,7 @@ public class FileDownloader: NSObject, URLSessionTaskDelegate {
     }
     
     public func deleteDownload(for album: Album, items: [Item]) async throws -> [Item] {
-        taskGroups[album]?.cancelAll()
+        albumTasks[album.id]?.cancel()
         
         try await store.deleteOfflineAlbum(for: album)
         
@@ -171,20 +185,24 @@ public class FileDownloader: NSObject, URLSessionTaskDelegate {
         }
         
         tasks[item] = task
-        
-        do {
-            let updatedItem = try await task.value
+
+        defer {
             if let key = tasks.keys.first(where: { $0.id == item.id }) {
                 tasks.removeValue(forKey: key)
             }
-            
-            return updatedItem
-        } catch {
-            if let key = tasks.keys.first(where: { $0.id == item.id }) {
-                tasks.removeValue(forKey: key)
-            }
-            throw error
         }
+
+        // The download runs in an unstructured task (so it can be cancelled per item),
+        // forward cancellation of the caller to it.
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    private nonisolated static func isCancellation(_ error: any Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
     }
     
     private func delete(_ item: Item) async throws -> Item {
