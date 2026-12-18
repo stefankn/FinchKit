@@ -235,6 +235,20 @@ public class FileDownloader {
         }
     }
 
+    /// Stops every download and deletes all downloaded items, albums and covers. Stored playlists are kept.
+    public func deleteAllDownloads() async throws {
+        // Wait for downloads in progress to stop, so none of them can store an item afterwards.
+        await cancelDownloads(Array(albumTasks.values))
+        await cancelDownloads(tasks.values.map(\.task))
+        await downloadSession.cancelAllDownloads()
+
+        let filenames = try await store.deleteAllDownloads()
+
+        try removeFiles(named: filenames)
+        offlineArtwork?.cleanUp(keeping: [])
+        storageRevision += 1
+    }
+
     /// The space downloads take on disk, in bytes.
     public func downloadsSize() async -> Int64 {
         let directories = [URL.offlineItemsPath, offlineArtwork?.directory].compactMap{ $0 }

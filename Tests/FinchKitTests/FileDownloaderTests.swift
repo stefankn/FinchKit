@@ -135,4 +135,19 @@ struct FileDownloaderTests {
         #expect(items[1].title == "Server title")
         #expect(items[1].entryId == 7)
     }
+
+    @Test func deleteAllDownloadsEmptiesTheStore() async throws {
+        let downloader = FileDownloader()
+        let album = Album.fixture(id: 10)
+        try await store.createOfflineAlbum(for: album)
+        _ = try await store.createOfflineItem(for: .fixture(id: 1, albumId: 10), filename: "1.flac")
+        _ = try await store.createOfflineItem(for: .fixture(id: 2, albumId: nil), filename: "2.flac")
+        let revision = downloader.storageRevision
+
+        try await downloader.deleteAllDownloads()
+
+        #expect(await !downloader.isAvailableOffline(album))
+        #expect(await downloader.withOfflineState([.fixture(id: 1, albumId: 10), .fixture(id: 2, albumId: nil)]).allSatisfy{ !$0.isOfflineAvailable })
+        #expect(downloader.storageRevision > revision)
+    }
 }

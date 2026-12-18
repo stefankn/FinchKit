@@ -169,4 +169,20 @@ struct StoreTests {
         #expect(try await store.isAvailableOffline(emptyAlbum) == false)
         #expect(try await store.isAvailableOffline(Item.fixture(id: 5, albumId: 13)) == false)
     }
+
+    @Test func deleteAllDownloadsRemovesItemsAndAlbumsButKeepsPlaylists() async throws {
+        let store = Store(inMemory: true)
+        try await store.createOfflineAlbum(for: .fixture(id: 10))
+        _ = try await store.createOfflineItem(for: .fixture(id: 1, albumId: 10), filename: "1.flac")
+        _ = try await store.createOfflineItem(for: .fixture(id: 2, albumId: nil), filename: "2.mp3")
+        try await store.savePlaylist(.fixture(id: 5), entries: [.fixture(id: 50, index: 0, itemId: 1)])
+
+        let filenames = try await store.deleteAllDownloads()
+
+        #expect(Set(filenames) == ["1.flac", "2.mp3"])
+        #expect(try await store.offlineAlbumIds().isEmpty)
+        #expect(try await store.getOfflineSingletons().isEmpty)
+        #expect(try await store.isAvailableOffline(Item.fixture(id: 1, albumId: 10)) == false)
+        #expect(try await store.offlinePlaylist(for: 5) != nil)
+    }
 }

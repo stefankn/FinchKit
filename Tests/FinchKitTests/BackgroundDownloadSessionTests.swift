@@ -134,6 +134,20 @@ struct BackgroundDownloadSessionTests {
         #expect(await session.pendingFilenames() == ["1.flac"])
     }
 
+    @Test func cancelAllDownloadsCancelsRunningTasks() async throws {
+        let configuration = URLSessionConfiguration.default
+        configuration.protocolClasses = [UnansweredURLProtocol.self]
+        let session = BackgroundDownloadSession(configuration: configuration, directory: offlineItemsURL)
+        let task = session.session.downloadTask(with: URL(string: "http://localhost:25520/api/v1/items/1/stream")!)
+        task.taskDescription = try BackgroundDownloadSession.TaskDescription(item: item, filename: "1.flac").encoded()
+        task.resume()
+        #expect(await session.runningDownloads().map(\.id) == [1])
+
+        await session.cancelAllDownloads()
+
+        #expect(await session.runningDownloads().isEmpty)
+    }
+
     @Test func waitingForDownloadThatIsNotRunningThrows() async throws {
         let session = makeSession()
 

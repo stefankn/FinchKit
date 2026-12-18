@@ -29,6 +29,9 @@ public protocol DownloadSession: AnyObject, Sendable {
     /// Sets the handler for downloads that finished without a caller waiting for them (for example after the
     /// app was relaunched): it should store the item, whose file is at `filename` in the offline items folder.
     func setFinishedWithoutCallerHandler(_ handler: @escaping @Sendable (Item, String) async -> Void)
+    
+    /// Cancels every download of the session, also those nobody waits for (for example from an earlier launch).
+    func cancelAllDownloads() async
 }
 
 public enum DownloadSessionError: Error {
@@ -116,4 +119,7 @@ public final class ForegroundDownloadSession: DownloadSession {
     }
 
     public func setFinishedWithoutCallerHandler(_ handler: @escaping @Sendable (Item, String) async -> Void) {}
+    
+    // Its downloads stop when their Swift task is cancelled.
+    public func cancelAllDownloads() async {}
 }

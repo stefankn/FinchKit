@@ -164,6 +164,13 @@ public final class BackgroundDownloadSession: NSObject, DownloadSession, URLSess
     }
 
 
+    public func cancelAllDownloads() async {
+        for task in await session.allTasks {
+            task.cancel()
+        }
+    }
+    
+    
     // MARK: URLSessionDownloadDelegate Functions
 
     public func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {

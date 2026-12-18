@@ -163,6 +163,23 @@ public actor Store {
         return filenames
     }
 
+    /// Deletes every downloaded item and album, and returns the items' filenames. Stored playlists are kept:
+    /// they only refer to items, and are hidden offline while none of their items are downloaded.
+    @discardableResult func deleteAllDownloads() throws -> [String] {
+        let context = ModelContext(container)
+
+        // Deleted one by one: a batch delete of albums with pending item deletes invalidates models.
+        let offlineItems = try context.fetch(FetchDescriptor<OfflineItem>())
+        let filenames = offlineItems.map(\.filename)
+
+        offlineItems.forEach(context.delete)
+        try context.fetch(FetchDescriptor<OfflineAlbum>()).forEach(context.delete)
+
+        try context.save()
+
+        return filenames
+    }
+
     /// Deletes the offline album when it has no items.
     func deleteOfflineAlbumIfEmpty(_ album: Album) throws {
         let context = ModelContext(container)
