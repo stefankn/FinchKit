@@ -14,6 +14,12 @@ public class FileDownloader {
 
     // MARK: - Types
 
+    private enum ItemDownloadOutcome: Sendable {
+        case downloaded(Item)
+        case skipped
+        case failed
+    }
+
     private struct Download {
         let albumId: Album.ID?
         let task: Task<Item, any Error>
@@ -30,7 +36,7 @@ public class FileDownloader {
     @Injected(\.store) private var store
     
     private var tasks: [Item.ID: Download] = [:]
-    private var albumTasks: [Album.ID: Task<[Item], any Error>] = [:]
+    private var albumTasks: [Album.ID: Task<AlbumDownloadResult, any Error>] = [:]
 
     
     
@@ -56,11 +62,13 @@ public class FileDownloader {
         (try? await store.isAvailableOffline(album)) == true
     }
     
-    public func download(_ items: [Item], from album: Album) async throws -> [Item] {
+    /// Downloads the items of the album. An item that fails doesn't stop the others: it's reported
+    /// in the result's `failedItems`. Throws when the album can't be stored or the download is cancelled.
+    public func download(_ items: [Item], from album: Album) async throws -> AlbumDownloadResult {
         // Already downloading this album (for example after a quick second tap): wait for that download.
         if let existingTask = albumTasks[album.id] {
             return try await withTaskCancellationHandler {
-                try await existingTask.value.sorted()
+                try await existingTask.value
             } onCancel: {
                 existingTask.cancel()
             }
@@ -72,26 +80,40 @@ public class FileDownloader {
                 try await store.createOfflineAlbum(for: album)
             }
 
-            return try await withThrowingTaskGroup(of: Item.self, returning: [Item].self) { taskGroup in
+            let outcomes = try await withThrowingTaskGroup(of: (Item.ID, ItemDownloadOutcome).self, returning: [Item.ID: ItemDownloadOutcome].self) { taskGroup in
                 for item in items {
                     taskGroup.addTask {
                         do {
-                            return try await self.download(item)
-                        } catch where !Task.isCancelled && Self.isCancellation(error) {
-                            // Only this item was cancelled (for example from its own menu),
+                            return (item.id, .downloaded(try await self.download(item)))
+                        } catch where !Task.isCancelled {
+                            // Only this item failed or was cancelled (for example from its own menu),
                             // keep downloading the rest of the album.
-                            return item
+                            if Self.isCancellation(error) {
+                                return (item.id, .skipped)
+                            }
+
+                            print("Failed to download \(item.artist) - \(item.title): \(error)")
+                            return (item.id, .failed)
                         }
                     }
                 }
 
-                var updatedItems: [Item] = []
-                for try await result in taskGroup {
-                    updatedItems.append(result)
+                var outcomes: [Item.ID: ItemDownloadOutcome] = [:]
+                for try await (itemId, outcome) in taskGroup {
+                    outcomes[itemId] = outcome
                 }
 
-                return updatedItems
+                return outcomes
             }
+
+            try Task.checkCancellation()
+
+            let failedItems = items.filter{ if case .failed = outcomes[$0.id] { true } else { false } }
+            let updatedItems = items.map{ item in
+                if case let .downloaded(downloadedItem) = outcomes[item.id] { downloadedItem } else { item }
+            }
+
+            return AlbumDownloadResult(items: updatedItems.sorted(), failedItems: failedItems.sorted())
         }
 
         albumTasks[album.id] = task
@@ -111,7 +133,7 @@ public class FileDownloader {
             try? await store.deleteOfflineAlbumIfEmpty(album)
         }
 
-        return try result.get().sorted()
+        return try result.get()
     }
     
     public func download(_ item: Item, from album: Album? = nil) async throws -> Item {

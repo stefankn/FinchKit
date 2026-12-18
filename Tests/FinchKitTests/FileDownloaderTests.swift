@@ -61,20 +61,49 @@ struct FileDownloaderTests {
         let first = Task { try await downloader.download(items, from: album) }
         let second = Task { try await downloader.download(items, from: album) }
 
-        _ = await first.result
-        _ = await second.result
+        let firstResult = try await first.value
+        let secondResult = try await second.value
 
-        // The album download stops at the first failing item, so the other item may not be requested at all,
-        // but no item may be requested twice.
-        let requests = await client.streamURLRequests
-        #expect(!requests.isEmpty)
-        #expect(Set(requests).count == requests.count)
+        // A failing item doesn't stop the other one, and no item is requested twice.
+        #expect(await client.streamURLRequests.sorted() == [1, 2])
+        #expect(firstResult.failedItems.map(\.id) == [1, 2])
+        #expect(secondResult.failedItems.map(\.id) == [1, 2])
+        #expect(firstResult.items.map(\.id) == [1, 2])
+        #expect(firstResult.items.allSatisfy{ !$0.isOfflineAvailable })
 
         #expect(!downloader.isDownloading(album))
         #expect(items.allSatisfy{ !downloader.isDownloading($0) })
 
         // Nothing was downloaded, so no empty album is left behind.
         #expect(try await store.isAvailableOffline(album) == false)
+    }
+
+    @Test func cancelledAlbumDownloadThrows() async throws {
+        let downloader = FileDownloader()
+        let album = Album.fixture(id: 10)
+        let items = [Item.fixture(id: 1, albumId: 10), Item.fixture(id: 2, albumId: 10)]
+
+        let download = Task { try await downloader.download(items, from: album) }
+        download.cancel()
+
+        await #expect(throws: (any Error).self) {
+            try await download.value
+        }
+        #expect(!downloader.isDownloading(album))
+    }
+
+    @Test func albumDownloadOfStoredItemsHasNoFailures() async throws {
+        let downloader = FileDownloader()
+        let album = Album.fixture(id: 10)
+        let item = Item.fixture(id: 1, albumId: 10)
+        try await store.createOfflineAlbum(for: album)
+        _ = try await store.createOfflineItem(for: item, filename: "1.flac")
+
+        let result = try await downloader.download([item], from: album)
+
+        #expect(result.failedItems.isEmpty)
+        #expect(result.items.map(\.offlineFilename) == ["1.flac"])
+        #expect(await client.streamURLRequests.isEmpty)
     }
 
     @Test func downloadOfStoredItemReturnsStoredItem() async throws {
