@@ -131,27 +131,42 @@ public class FileDownloader: NSObject, URLSessionTaskDelegate {
             let localURL = offlineItemsPath.appendingPathComponent(filename)
             
             downloadsInProgress[item] = 0
-            
+
+            defer {
+                cancelProgressObservation(for: item)
+
+                if let key = downloadsInProgress.keys.first(where: { $0.id == item.id }) {
+                    downloadsInProgress.removeValue(forKey: key)
+                }
+            }
+
             let url = try await finchClient.streamURL(for: item)
             initiatedDownloads[url] = item
-            
-            let (tempURL, _) = try await URLSession.shared.download(from: url, delegate: self)
+
+            let (tempURL, response) = try await URLSession.shared.download(from: url, delegate: self)
             cancelProgressObservation(for: item)
 
             let fileManager = FileManager.default
-            try fileManager.createDirectory(atPath: localURL.path, withIntermediateDirectories: true)
-            
+
+            do {
+                try response.validate()
+
+                let size = try fileManager.attributesOfItem(atPath: tempURL.path())[.size] as? Int ?? 0
+                guard size > 0 else { throw URLError(.zeroByteResource) }
+            } catch {
+                try? fileManager.removeItem(at: tempURL)
+                throw error
+            }
+
+            try fileManager.createDirectory(at: offlineItemsPath, withIntermediateDirectories: true)
+
             if fileManager.fileExists(atPath: localURL.path()) {
                 try fileManager.removeItem(at: localURL)
             }
-            
+
             try fileManager.copyItem(at: tempURL, to: localURL)
             try fileManager.removeItem(at: tempURL)
-            
-            if let key = downloadsInProgress.keys.first(where: { $0.id == item.id }) {
-                downloadsInProgress.removeValue(forKey: key)
-            }
-            
+
             return try await store.createOfflineItem(for: item, filename: filename)
         }
         
