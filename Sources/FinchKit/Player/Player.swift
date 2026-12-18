@@ -65,7 +65,7 @@ public final class Player {
     
     // MARK: - Properties
 
-    public private(set) var status: AVPlayer.TimeControlStatus = .waitingToPlayAtSpecifiedRate
+    public private(set) var status: AVPlayer.TimeControlStatus = .paused
     public private(set) var artworkURL: URL?
     
     public private(set) var currentPlaybackPosition: Duration?
@@ -77,8 +77,9 @@ public final class Player {
         }
     }
     
+    /// Also while waiting, for example while a stream buffers: playback was asked for, so it can be paused.
     public var isPlaying: Bool {
-        status == .playing
+        status != .paused
     }
     
     public var isPreviousTrackAvailable: Bool {
@@ -98,7 +99,6 @@ public final class Player {
     
     public init(_ initialQueue: Queue? = nil) {
         player.actionAtItemEnd = .advance
-        player.automaticallyWaitsToMinimizeStalling = false
         
         #if os(iOS)
         do {
