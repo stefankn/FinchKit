@@ -219,6 +219,22 @@ public class FileDownloader {
         albumTasks[album.id] != nil
     }
 
+    /// The items, marked downloaded or not according to the store (a local query, no network).
+    /// Use it to keep a list up to date while downloads finish, see `storageRevision`.
+    public func withOfflineState(_ items: [Item]) async -> [Item] {
+        guard let offlineItems = try? await store.offlineItems(for: items) else { return items }
+
+        return items.map { item in
+            if let offlineItem = offlineItems[item.id] {
+                return item.availableOffline(as: offlineItem)
+            }
+
+            var item = item
+            item.fileRemoved()
+            return item
+        }
+    }
+
     /// The space downloads take on disk, in bytes.
     public func downloadsSize() async -> Int64 {
         let directories = [URL.offlineItemsPath, offlineArtwork?.directory].compactMap{ $0 }

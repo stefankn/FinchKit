@@ -119,4 +119,20 @@ struct FileDownloaderTests {
         #expect(await client.streamURLRequests.isEmpty)
         #expect(!downloader.isDownloading(item))
     }
+
+    @Test func offlineStateComesFromTheStore() async throws {
+        let downloader = FileDownloader()
+        _ = try await store.createOfflineItem(for: .fixture(id: 2, albumId: nil), filename: "2.flac")
+
+        let items = await downloader.withOfflineState([
+            .fixture(id: 1, albumId: nil, offlineFilename: "1.flac"), // deleted since it was loaded
+            .fixture(id: 2, albumId: nil, title: "Server title", entryId: 7),
+            .fixture(id: 3, albumId: nil)
+        ])
+
+        #expect(items.map(\.id) == [1, 2, 3])
+        #expect(items.map(\.offlineFilename) == [nil, "2.flac", nil])
+        #expect(items[1].title == "Server title")
+        #expect(items[1].entryId == 7)
+    }
 }
