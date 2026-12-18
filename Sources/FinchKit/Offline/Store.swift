@@ -73,7 +73,15 @@ public actor Store {
         
         return try context.fetch(FetchDescriptor<OfflineItem>(predicate: #Predicate{ $0.id == itemId })).first != nil
     }
-    
+
+    /// The stored offline version of the item, or `nil` when it isn't available offline.
+    func offlineItem(for item: Item) throws -> Item? {
+        let context = ModelContext(container)
+        let itemId = item.id
+
+        return try context.fetch(FetchDescriptor<OfflineItem>(predicate: #Predicate{ $0.id == itemId })).first.map{ Item($0, entryId: item.entryId) }
+    }
+
     func isAvailableOffline(_ album: Album) throws -> Bool {
         let context = ModelContext(container)
         let albumId = album.id

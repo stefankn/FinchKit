@@ -57,12 +57,22 @@ public class FileDownloader {
     }
     
     public func download(_ items: [Item], from album: Album) async throws -> [Item] {
-        if !(try await store.isAvailableOffline(album)) {
-            try await store.createOfflineAlbum(for: album)
+        // Already downloading this album (for example after a quick second tap): wait for that download.
+        if let existingTask = albumTasks[album.id] {
+            return try await withTaskCancellationHandler {
+                try await existingTask.value.sorted()
+            } onCancel: {
+                existingTask.cancel()
+            }
         }
-        
+
+        // Registered before the first suspension point, so a second call can't start another download.
         let task = Task {
-            try await withThrowingTaskGroup(of: Item.self, returning: [Item].self) { taskGroup in
+            if !(try await store.isAvailableOffline(album)) {
+                try await store.createOfflineAlbum(for: album)
+            }
+
+            return try await withThrowingTaskGroup(of: Item.self, returning: [Item].self) { taskGroup in
                 for item in items {
                     taskGroup.addTask {
                         do {
@@ -92,7 +102,9 @@ public class FileDownloader {
             task.cancel()
         }
 
-        albumTasks.removeValue(forKey: album.id)
+        if albumTasks[album.id] == task {
+            albumTasks.removeValue(forKey: album.id)
+        }
 
         // Every item may have failed or been cancelled, don't leave an empty album behind.
         if !tasks.values.contains(where: { $0.albumId == album.id }) {
@@ -161,12 +173,26 @@ public class FileDownloader {
     // MARK: - Private Functions
     
     private func download(_ item: Item) async throws -> Item {
-        guard !isDownloading(item), try await !store.isAvailableOffline(item), let offlineItemsPath = URL.offlineItemsPath else { return item }
-        
+        // Already downloading this item (for example after a quick second tap): wait for that download.
+        if let existingTask = tasks[item.id]?.task {
+            return try await withTaskCancellationHandler {
+                try await existingTask.value
+            } onCancel: {
+                existingTask.cancel()
+            }
+        }
+
+        guard let offlineItemsPath = URL.offlineItemsPath else { return item }
+
+        // Registered before the first suspension point, so a second call can't start another download.
         let task = Task {
+            if let offlineItem = try await store.offlineItem(for: item) {
+                return offlineItem
+            }
+
             let filename = "\(item.id).\(item.format.lowercased())"
             let localURL = offlineItemsPath.appendingPathComponent(filename)
-            
+
             downloadsInProgress[item.id] = 0
 
             let progressDelegate = DownloadProgressDelegate { progress in
@@ -209,7 +235,12 @@ public class FileDownloader {
         }
         
         tasks[item.id] = Download(albumId: item.albumId, task: task)
-        defer { tasks.removeValue(forKey: item.id) }
+
+        defer {
+            if tasks[item.id]?.task == task {
+                tasks.removeValue(forKey: item.id)
+            }
+        }
 
         // The download runs in an unstructured task (so it can be cancelled per item),
         // forward cancellation of the caller to it.

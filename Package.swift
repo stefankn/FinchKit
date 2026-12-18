@@ -31,7 +31,10 @@ let package = Package(
         ),
         .testTarget(
             name: "FinchKitTests",
-            dependencies: ["FinchKit"]
+            dependencies: [
+                "FinchKit",
+                .product(name: "Factory", package: "Factory")
+            ]
         ),
     ]
 )
