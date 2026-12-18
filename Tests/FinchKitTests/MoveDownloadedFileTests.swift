@@ -24,7 +24,7 @@ struct MoveDownloadedFileTests {
         let tempURL = try makeFile(named: "download.tmp", contents: "track")
         let localURL = directory.appendingPathComponent("OfflineItems/1.flac")
 
-        try FileDownloader.moveDownloadedFile(from: tempURL, to: localURL)
+        try DownloadedFile.move(from: tempURL, to: localURL)
 
         #expect(try String(contentsOf: localURL, encoding: .utf8) == "track")
         #expect(!FileManager.default.fileExists(atPath: tempURL.path()))
@@ -35,7 +35,7 @@ struct MoveDownloadedFileTests {
         let tempURL = try makeFile(named: "download.tmp", contents: "new")
         let localURL = try makeFile(named: "OfflineItems/1.flac", contents: "old")
 
-        try FileDownloader.moveDownloadedFile(from: tempURL, to: localURL)
+        try DownloadedFile.move(from: tempURL, to: localURL)
 
         #expect(try String(contentsOf: localURL, encoding: .utf8) == "new")
         #expect(!FileManager.default.fileExists(atPath: tempURL.path()))
@@ -47,7 +47,7 @@ struct MoveDownloadedFileTests {
         let localURL = directory.appendingPathComponent("OfflineItems/1.flac")
 
         #expect(throws: (any Error).self) {
-            try FileDownloader.moveDownloadedFile(from: tempURL, to: localURL)
+            try DownloadedFile.move(from: tempURL, to: localURL)
         }
 
         #expect(!FileManager.default.fileExists(atPath: localURL.path()))

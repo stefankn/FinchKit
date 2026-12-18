@@ -34,7 +34,10 @@ public class FileDownloader {
     
     @ObservationIgnored
     @Injected(\.store) private var store
-    
+
+    @ObservationIgnored
+    @Injected(\.downloadSession) private var downloadSession
+
     private var tasks: [Item.ID: Download] = [:]
     private var albumTasks: [Album.ID: Task<AlbumDownloadResult, any Error>] = [:]
 
@@ -216,34 +219,13 @@ public class FileDownloader {
             let localURL = offlineItemsPath.appendingPathComponent(filename)
 
             downloadsInProgress[item.id] = 0
-
-            let progressDelegate = DownloadProgressDelegate { progress in
-                Task { @MainActor in self.updateProgress(progress, for: item) }
-            }
-
-            defer {
-                progressDelegate.invalidate()
-                downloadsInProgress.removeValue(forKey: item.id)
-            }
+            defer { downloadsInProgress.removeValue(forKey: item.id) }
 
             let url = try await finchClient.streamURL(for: item)
 
-            let (tempURL, response) = try await URLSession.shared.download(from: url, delegate: progressDelegate)
-            progressDelegate.invalidate()
-
-            let fileManager = FileManager.default
-
-            do {
-                try response.validate()
-
-                let size = try fileManager.attributesOfItem(atPath: tempURL.path())[.size] as? Int ?? 0
-                guard size > 0 else { throw URLError(.zeroByteResource) }
-            } catch {
-                try? fileManager.removeItem(at: tempURL)
-                throw error
+            try await downloadSession.download(item, from: url, to: localURL) { progress in
+                Task { @MainActor in self.updateProgress(progress, for: item) }
             }
-
-            try Self.moveDownloadedFile(from: tempURL, to: localURL)
 
             do {
                 // Cancelled while the file was being moved, or the album was deleted in the meantime:
@@ -251,7 +233,7 @@ public class FileDownloader {
                 try Task.checkCancellation()
                 return try await store.createOfflineItem(for: item, filename: filename)
             } catch {
-                try? fileManager.removeItem(at: localURL)
+                try? FileManager.default.removeItem(at: localURL)
                 throw error
             }
         }
@@ -270,25 +252,6 @@ public class FileDownloader {
             try await task.value
         } onCancel: {
             task.cancel()
-        }
-    }
-
-    /// Moves a downloaded temporary file to its offline location, replacing an existing file
-    /// and creating the folder when needed. Removes the temporary file when this fails.
-    nonisolated static func moveDownloadedFile(from tempURL: URL, to localURL: URL) throws {
-        let fileManager = FileManager.default
-
-        do {
-            try fileManager.createDirectory(at: localURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-
-            if fileManager.fileExists(atPath: localURL.path()) {
-                try fileManager.removeItem(at: localURL)
-            }
-
-            try fileManager.moveItem(at: tempURL, to: localURL)
-        } catch {
-            try? fileManager.removeItem(at: tempURL)
-            throw error
         }
     }
 

@@ -20,6 +20,10 @@ public extension Container {
     var store: Factory<Store> {
         Factory(self) { Store() }.singleton
     }
+
+    var downloadSession: Factory<any DownloadSession> {
+        Factory(self) { ForegroundDownloadSession() }.singleton
+    }
     
     var playlistEventCenter: Factory<PlaylistEventCenter> {
         Factory(self) { PlaylistEventCenter() }.singleton

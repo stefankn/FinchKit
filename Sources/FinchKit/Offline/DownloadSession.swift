@@ -1,0 +1,85 @@
+//
+//  DownloadSession.swift
+//  FinchKit
+//
+//  Created by Stefan Klein Nulent on 18/12/2026.
+//
+
+import Foundation
+
+/// Downloads the file of an item for offline use.
+public protocol DownloadSession: AnyObject, Sendable {
+
+    // MARK: - Functions
+
+    /// Downloads the item's file from `url`, validates it, and moves it to `localURL`.
+    /// Returns once the file is at `localURL`; cancelling the calling task cancels the download.
+    func download(_ item: Item, from url: URL, to localURL: URL, onProgress: @escaping @Sendable (Double) -> Void) async throws
+}
+
+
+
+/// Helpers for handling a downloaded temporary file, shared by the download sessions.
+enum DownloadedFile {
+
+    // MARK: - Functions
+
+    /// Validates the response and the downloaded file, then moves it to `localURL`.
+    /// Removes the temporary file when this fails.
+    static func validateAndMove(from tempURL: URL, response: URLResponse?, to localURL: URL) throws {
+        do {
+            try response?.validate()
+
+            let size = try FileManager.default.attributesOfItem(atPath: tempURL.path())[.size] as? Int ?? 0
+            guard size > 0 else { throw URLError(.zeroByteResource) }
+        } catch {
+            try? FileManager.default.removeItem(at: tempURL)
+            throw error
+        }
+
+        try move(from: tempURL, to: localURL)
+    }
+
+    /// Moves a downloaded temporary file to its offline location, replacing an existing file
+    /// and creating the folder when needed. Removes the temporary file when this fails.
+    static func move(from tempURL: URL, to localURL: URL) throws {
+        let fileManager = FileManager.default
+
+        do {
+            try fileManager.createDirectory(at: localURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+            if fileManager.fileExists(atPath: localURL.path()) {
+                try fileManager.removeItem(at: localURL)
+            }
+
+            try fileManager.moveItem(at: tempURL, to: localURL)
+        } catch {
+            try? fileManager.removeItem(at: tempURL)
+            throw error
+        }
+    }
+}
+
+
+
+/// Downloads with `URLSession.shared`. Downloads stop when the app is suspended.
+public final class ForegroundDownloadSession: DownloadSession {
+
+    // MARK: - Construction
+
+    public init() {}
+
+
+
+    // MARK: - Functions
+
+    public func download(_ item: Item, from url: URL, to localURL: URL, onProgress: @escaping @Sendable (Double) -> Void) async throws {
+        let progressDelegate = DownloadProgressDelegate(onProgress: onProgress)
+        defer { progressDelegate.invalidate() }
+
+        let (tempURL, response) = try await URLSession.shared.download(from: url, delegate: progressDelegate)
+        progressDelegate.invalidate()
+
+        try DownloadedFile.validateAndMove(from: tempURL, response: response, to: localURL)
+    }
+}
