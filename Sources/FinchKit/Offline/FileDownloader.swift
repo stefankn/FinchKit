@@ -76,13 +76,21 @@ public class FileDownloader {
         }
 
         albumTasks[album.id] = task
-        defer { albumTasks.removeValue(forKey: album.id) }
 
-        return try await withTaskCancellationHandler {
-            try await task.value.sorted()
+        let result = await withTaskCancellationHandler {
+            await task.result
         } onCancel: {
             task.cancel()
         }
+
+        albumTasks.removeValue(forKey: album.id)
+
+        // Every item may have failed or been cancelled, don't leave an empty album behind.
+        if !tasks.keys.contains(where: { $0.albumId == album.id }) {
+            try? await store.deleteOfflineAlbumIfEmpty(album)
+        }
+
+        return try result.get().sorted()
     }
     
     public func download(_ item: Item, from album: Album? = nil) async throws -> Item {
@@ -102,16 +110,36 @@ public class FileDownloader {
     }
     
     public func deleteDownload(for item: Item) async throws -> Item {
-        try await store.deleteOfflineItem(for: item)
-        return try await delete(item)
+        // Wait for a download in progress to stop, so it can't store the item after it was deleted.
+        await cancelDownloads(tasks.filter{ $0.key.id == item.id }.map(\.value))
+
+        // Keep the album while the rest of it is still downloading.
+        let keepsEmptyAlbum = item.albumId.map{ albumTasks[$0] != nil } ?? false
+        let filename = try await store.deleteOfflineItem(for: item, keepsEmptyAlbum: keepsEmptyAlbum)
+
+        try removeFiles(named: [filename, item.offlineFilename].compactMap{ $0 })
+
+        var item = item
+        item.fileRemoved()
+
+        return item
     }
-    
+
     public func deleteDownload(for album: Album, items: [Item]) async throws -> [Item] {
-        albumTasks[album.id]?.cancel()
-        
-        try await store.deleteOfflineAlbum(for: album)
-        
-        return try await items.asyncMap{ try await delete($0) }.sorted()
+        // Wait for the album download, and any of its items downloaded on their own, to stop,
+        // so none of them can store an item after the album was deleted.
+        await cancelDownloads(albumTasks[album.id])
+        await cancelDownloads(tasks.filter{ $0.key.albumId == album.id }.map(\.value))
+
+        let filenames = try await store.deleteOfflineAlbum(for: album)
+
+        try removeFiles(named: filenames + items.compactMap(\.offlineFilename))
+
+        return items.map{ item in
+            var item = item
+            item.fileRemoved()
+            return item
+        }.sorted()
     }
 
 
@@ -165,7 +193,15 @@ public class FileDownloader {
             try fileManager.copyItem(at: tempURL, to: localURL)
             try fileManager.removeItem(at: tempURL)
 
-            return try await store.createOfflineItem(for: item, filename: filename)
+            do {
+                // Cancelled while the file was being moved, or the album was deleted in the meantime:
+                // don't keep a file that isn't stored.
+                try Task.checkCancellation()
+                return try await store.createOfflineItem(for: item, filename: filename)
+            } catch {
+                try? fileManager.removeItem(at: localURL)
+                throw error
+            }
         }
         
         tasks[item] = task
@@ -189,21 +225,29 @@ public class FileDownloader {
         error is CancellationError || (error as? URLError)?.code == .cancelled
     }
     
-    private func delete(_ item: Item) async throws -> Item {
-        tasks[item]?.cancel()
-        
-        if let key = downloadsInProgress.keys.first(where: { $0.id == item.id }) {
-            downloadsInProgress.removeValue(forKey: key)
+    private func cancelDownloads<Success>(_ tasks: [Task<Success, any Error>]) async {
+        tasks.forEach{ $0.cancel() }
+
+        for task in tasks {
+            _ = await task.result
         }
-        
-        if let offlineURL = item.offlineURL {
-            try FileManager.default.removeItem(at: offlineURL)
+    }
+
+    private func cancelDownloads<Success>(_ task: Task<Success, any Error>?) async {
+        await cancelDownloads(task.map{ [$0] } ?? [])
+    }
+
+    /// Removes the offline files, ignoring files that don't exist (anymore).
+    private func removeFiles(named filenames: [String]) throws {
+        guard let offlineItemsPath = URL.offlineItemsPath else { return }
+
+        for filename in Set(filenames) {
+            do {
+                try FileManager.default.removeItem(at: offlineItemsPath.appendingPathComponent(filename))
+            } catch CocoaError.fileNoSuchFile {
+                continue
+            }
         }
-        
-        var item = item
-        item.fileRemoved()
-        
-        return item
     }
     
     /// Only updates a download that is still in progress, so a late progress update

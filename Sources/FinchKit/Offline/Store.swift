@@ -9,17 +9,25 @@ import Foundation
 import SwiftData
 
 public actor Store {
-    
+
+    // MARK: - Types
+
+    public enum StoreError: Error {
+        case albumNotFound
+    }
+
+
+
     // MARK: - Properties
-    
+
     public let container: ModelContainer
-    
-    
-    
+
+
+
     // MARK: - Construction
-    
+
     public init(inMemory: Bool = false) {
-        let configuration = ModelConfiguration(for: OfflineItem.self)
+        let configuration = ModelConfiguration(for: OfflineItem.self, isStoredInMemoryOnly: inMemory)
         
         do {
             container = try ModelContainer(for: OfflineItem.self, configurations: configuration)
@@ -73,36 +81,74 @@ public actor Store {
         return try context.fetch(FetchDescriptor<OfflineAlbum>(predicate: #Predicate{ $0.id == albumId })).first != nil
     }
     
-    func deleteOfflineItem(for item: Item) throws {
+    /// Deletes the offline item and returns its filename, or `nil` when the item wasn't stored.
+    /// When it was the last item of its album, the album is deleted too, unless `keepsEmptyAlbum` is set
+    /// (for example because other items of the album are still downloading).
+    @discardableResult func deleteOfflineItem(for item: Item, keepsEmptyAlbum: Bool = false) throws -> String? {
         let context = ModelContext(container)
         let itemId = item.id
-        
-        if
-            let offlineItem = try context.fetch(FetchDescriptor<OfflineItem>(predicate: #Predicate{ $0.id == itemId })).first,
-            let album = offlineItem.album, album.items?.count ?? 0 < 2 {
-            
+
+        guard let offlineItem = try context.fetch(FetchDescriptor<OfflineItem>(predicate: #Predicate{ $0.id == itemId })).first else { return nil }
+
+        let filename = offlineItem.filename
+
+        if !keepsEmptyAlbum, let album = offlineItem.album, album.items?.count ?? 0 < 2 {
             context.delete(album)
         } else {
-            try context.delete(model: OfflineItem.self, where: #Predicate{ $0.id == itemId })
+            context.delete(offlineItem)
         }
-        
+
         try context.save()
+
+        return filename
     }
-    
-    func deleteOfflineAlbum(for album: Album) throws {
+
+    /// Deletes the offline album and all of its items, and returns the filenames of the deleted items.
+    /// Items that reference the album by id but lost their relationship are deleted as well.
+    @discardableResult func deleteOfflineAlbum(for album: Album) throws -> [String] {
         let context = ModelContext(container)
         let albumId = album.id
-        
-        try context.delete(model: OfflineAlbum.self, where: #Predicate{ $0.id == albumId })
+
+        let offlineItems = try context.fetch(FetchDescriptor<OfflineItem>(predicate: #Predicate{ $0.albumId == albumId }))
+        let filenames = offlineItems.map(\.filename)
+
+        offlineItems.forEach(context.delete)
+
+        if let offlineAlbum = try context.fetch(FetchDescriptor<OfflineAlbum>(predicate: #Predicate{ $0.id == albumId })).first {
+            context.delete(offlineAlbum)
+        }
+
+        try context.save()
+
+        return filenames
+    }
+
+    /// Deletes the offline album when it has no items.
+    func deleteOfflineAlbumIfEmpty(_ album: Album) throws {
+        let context = ModelContext(container)
+        let albumId = album.id
+
+        guard
+            let offlineAlbum = try context.fetch(FetchDescriptor<OfflineAlbum>(predicate: #Predicate{ $0.id == albumId })).first,
+            offlineAlbum.items?.isEmpty ?? true
+        else { return }
+
+        context.delete(offlineAlbum)
         try context.save()
     }
-    
+
+    /// Stores the downloaded item. Throws `StoreError.albumNotFound` when the item belongs to an album
+    /// that isn't stored (anymore), so no item is stored without its album.
     func createOfflineItem(for item: Item, filename: String) throws -> Item {
         let context = ModelContext(container)
         var offlineAlbum: OfflineAlbum?
-        
+
         if let albumId = item.albumId {
             offlineAlbum = try context.fetch(FetchDescriptor<OfflineAlbum>(predicate: #Predicate{ $0.id == albumId })).first
+
+            if offlineAlbum == nil {
+                throw StoreError.albumNotFound
+            }
         }
         
         let offlineItem = OfflineItem(item, filename: filename, album: offlineAlbum)
