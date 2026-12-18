@@ -34,7 +34,6 @@ public final class Player {
     @Injected(\.offlineState) private var offlineState
 
     private let player = AVQueuePlayer()
-    private var assetMapping: Set<Asset> = []
     /// Loads the upcoming items, see `loadNext()`.
     private var loadQueueTask: Task<Void, Never>?
 
@@ -48,7 +47,10 @@ public final class Player {
     
     /// Watches player items that play a downloaded file for failures, see `observeFailures(of:item:)`.
     private var failureObservations: [ObjectIdentifier: AnyCancellable] = [:]
-    
+
+    /// The player items at the last item change, see `stopObservingRemovedItems()`.
+    private var previousPlayerItems: Set<ObjectIdentifier> = []
+
     /// Items whose downloaded file failed to play: they're streamed instead, or skipped offline.
     /// Forgotten when the queue is cleared, so a file that was downloaded again is tried again.
     private var itemsWithUnplayableFile: Set<Item.ID> = []
@@ -263,7 +265,6 @@ public final class Player {
         
         queue = nil
         removeAllPlayerItems()
-        assetMapping.removeAll()
         itemsWithUnplayableFile.removeAll()
         artworkURL = nil
     }
@@ -405,6 +406,18 @@ public final class Player {
         
         queue?.select(item)
         loadNext()
+        stopObservingRemovedItems()
+    }
+
+    /// Stops watching the player items that were played or skipped, as their observations keep them in memory.
+    /// Items that left the player since the last item change are watched a little longer: a file that failed to
+    /// open can make the player move past its item before the failure is handled, see `downloadedFileFailed(_:item:)`.
+    private func stopObservingRemovedItems() {
+        let playerItems = Set(player.items().map(ObjectIdentifier.init))
+        let observedItems = playerItems.union(previousPlayerItems)
+
+        failureObservations = failureObservations.filter{ observedItems.contains($0.key) }
+        previousPlayerItems = playerItems
     }
 
     /// When the last item in the player played to its end, loads it again, paused at the start: the queue then
@@ -428,9 +441,7 @@ public final class Player {
     }
 
     private func item(for playerItem: AVPlayerItem?) -> Item? {
-        guard let playerItem else { return nil }
-        
-        return assetMapping.first{ $0.asset == playerItem.asset }?.item
+        (playerItem as? QueuePlayerItem)?.item
     }
     
     /// Loads the first item that can be played, and returns it.
@@ -462,12 +473,10 @@ public final class Player {
 
             guard let url, !Task.isCancelled else { return false }
 
-            let asset = AVURLAsset(url: url)
-            let playerItem = AVPlayerItem(asset: asset)
+            let playerItem = QueuePlayerItem(asset: AVURLAsset(url: url), item: item)
 
             guard player.canInsert(playerItem, after: nil) else { return false }
 
-            assetMapping.insert(Asset(asset, item: item))
             player.insert(playerItem, after: nil)
             observeFailures(of: playerItem, item: item)
 
@@ -570,15 +579,13 @@ public final class Player {
         
         loadQueueTask?.cancel()
         
-        for nextItem in queue.nextItems {
-            if let asset = assetMapping.first(where: { $0.item.queueIdentity == nextItem.queueIdentity }) {
-                assetMapping.remove(asset)
-                
-                if let playerItem = player.items().first(where: { $0.asset == asset.asset }) {
-                    failureObservations[ObjectIdentifier(playerItem)] = nil
-                    player.remove(playerItem)
-                }
-            }
+        let nextItems = Set(queue.nextItems.map(\.queueIdentity))
+        
+        for playerItem in player.items() where playerItem !== player.currentItem {
+            guard let item = item(for: playerItem), nextItems.contains(item.queueIdentity) else { continue }
+            
+            failureObservations[ObjectIdentifier(playerItem)] = nil
+            player.remove(playerItem)
         }
         
         loadNext()
