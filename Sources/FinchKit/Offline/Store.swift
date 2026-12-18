@@ -27,10 +27,10 @@ public actor Store {
     // MARK: - Construction
 
     public init(inMemory: Bool = false) {
-        let configuration = ModelConfiguration(for: OfflineItem.self, isStoredInMemoryOnly: inMemory)
+        let configuration = ModelConfiguration(for: OfflineItem.self, OfflinePlaylist.self, isStoredInMemoryOnly: inMemory)
         
         do {
-            container = try ModelContainer(for: OfflineItem.self, configurations: configuration)
+            container = try ModelContainer(for: OfflineItem.self, OfflinePlaylist.self, configurations: configuration)
             
             if let url = container.configurations.first?.url {
                 print("Store URL: \(url)")
@@ -102,6 +102,13 @@ public actor Store {
         return try context.fetch(FetchDescriptor<OfflineItem>(predicate: #Predicate{ $0.id == itemId })).first.map{ Item($0, entryId: item.entryId) }
     }
 
+    /// The stored album, or `nil` when it isn't downloaded.
+    func offlineAlbum(for id: Album.ID) throws -> Album? {
+        let context = ModelContext(container)
+        
+        return try context.fetch(FetchDescriptor<OfflineAlbum>(predicate: #Predicate{ $0.id == id })).first.map(Album.init)
+    }
+    
     func isAvailableOffline(_ album: Album) throws -> Bool {
         let context = ModelContext(container)
         let albumId = album.id
@@ -330,6 +337,149 @@ public actor Store {
         if context.hasChanges {
             try context.save()
         }
+    }
+    
+    
+    // MARK: Playlists
+    
+    /// Stores the playlists' details, and removes the stored playlists that aren't in `playlists`
+    /// (the server's complete list).
+    func savePlaylists(_ playlists: [Playlist]) throws {
+        let context = ModelContext(container)
+        let offlinePlaylists = Dictionary(try context.fetch(FetchDescriptor<OfflinePlaylist>()).map{ ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let playlistIds = Set(playlists.map(\.id))
+        
+        for playlist in playlists {
+            if let offlinePlaylist = offlinePlaylists[playlist.id] {
+                offlinePlaylist.update(from: playlist)
+            } else {
+                context.insert(OfflinePlaylist(playlist))
+            }
+        }
+        
+        for offlinePlaylist in offlinePlaylists.values where !playlistIds.contains(offlinePlaylist.id) {
+            context.delete(offlinePlaylist)
+        }
+        
+        if context.hasChanges {
+            try context.save()
+        }
+    }
+    
+    /// Stores the playlist's details, and its entries when given (the complete list, in order).
+    func savePlaylist(_ playlist: Playlist, entries: [PlaylistEntry]? = nil) throws {
+        let context = ModelContext(container)
+        let offlinePlaylist = try fetchOrInsertPlaylist(playlist, in: context)
+        
+        if let entries {
+            let storedEntries = entries.map(OfflinePlaylist.Entry.init)
+            
+            if offlinePlaylist.entriesData != (try? JSONEncoder().encode(storedEntries)) {
+                offlinePlaylist.entries = storedEntries
+            }
+        }
+        
+        if context.hasChanges {
+            try context.save()
+        }
+    }
+    
+    /// Adds entries to the stored playlist, when its entries are known.
+    func addEntries(_ entries: [PlaylistEntry], to playlist: Playlist) throws {
+        try updateEntries(of: playlist) { $0 + entries.map(OfflinePlaylist.Entry.init) }
+    }
+    
+    func removeEntry(_ entry: PlaylistEntry, from playlist: Playlist) throws {
+        try updateEntries(of: playlist) { $0.filter{ $0.id != entry.id } }
+    }
+    
+    func deletePlaylist(_ playlist: Playlist) throws {
+        let context = ModelContext(container)
+        let playlistId = playlist.id
+        
+        for offlinePlaylist in try context.fetch(FetchDescriptor<OfflinePlaylist>(predicate: #Predicate{ $0.id == playlistId })) {
+            context.delete(offlinePlaylist)
+        }
+        
+        try context.save()
+    }
+    
+    /// The stored playlists with at least one downloaded track, sorted by name like the server.
+    func offlinePlaylists() throws -> [Playlist] {
+        let context = ModelContext(container)
+        let downloadedItemIds = try self.downloadedItemIds(in: context)
+        
+        return try context.fetch(FetchDescriptor<OfflinePlaylist>())
+            .filter{ $0.entries?.contains{ downloadedItemIds.contains($0.itemId) } == true }
+            .map(\.playlist)
+            .sorted { lhs, rhs in
+                let order = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
+                return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
+            }
+    }
+    
+    func offlinePlaylist(for id: Playlist.ID) throws -> Playlist? {
+        let context = ModelContext(container)
+        
+        return try context.fetch(FetchDescriptor<OfflinePlaylist>(predicate: #Predicate{ $0.id == id })).first?.playlist
+    }
+    
+    /// The stored entries of the playlist whose track is downloaded, in playlist order.
+    func offlineEntries(for playlist: Playlist) throws -> [PlaylistEntry] {
+        let context = ModelContext(container)
+        let playlistId = playlist.id
+        
+        guard let entries = try context.fetch(FetchDescriptor<OfflinePlaylist>(predicate: #Predicate{ $0.id == playlistId })).first?.entries else { return [] }
+        
+        let itemIds = entries.map(\.itemId)
+        let offlineItems = Dictionary(
+            try context.fetch(FetchDescriptor<OfflineItem>(predicate: #Predicate{ itemIds.contains($0.id) })).map{ ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        
+        return entries
+            .sorted{ ($0.index, $0.id) < ($1.index, $1.id) }
+            .compactMap { entry in
+                offlineItems[entry.itemId].map{ PlaylistEntry(id: entry.id, index: entry.index, createdAt: entry.createdAt, item: Item($0, entryId: entry.id)) }
+            }
+    }
+    
+    
+    
+    // MARK: - Private Functions
+    
+    private func fetchOrInsertPlaylist(_ playlist: Playlist, in context: ModelContext) throws -> OfflinePlaylist {
+        let playlistId = playlist.id
+        
+        if let offlinePlaylist = try context.fetch(FetchDescriptor<OfflinePlaylist>(predicate: #Predicate{ $0.id == playlistId })).first {
+            offlinePlaylist.update(from: playlist)
+            return offlinePlaylist
+        }
+        
+        let offlinePlaylist = OfflinePlaylist(playlist)
+        context.insert(offlinePlaylist)
+        return offlinePlaylist
+    }
+    
+    /// Changes the stored entries, when they're known: unknown entries are loaded in full later.
+    private func updateEntries(of playlist: Playlist, _ update: ([OfflinePlaylist.Entry]) -> [OfflinePlaylist.Entry]) throws {
+        let context = ModelContext(container)
+        let playlistId = playlist.id
+        
+        guard
+            let offlinePlaylist = try context.fetch(FetchDescriptor<OfflinePlaylist>(predicate: #Predicate{ $0.id == playlistId })).first,
+            let entries = offlinePlaylist.entries
+        else { return }
+        
+        offlinePlaylist.entries = update(entries)
+        try context.save()
+    }
+    
+    private func downloadedItemIds(in context: ModelContext) throws -> Set<Item.ID> {
+        var descriptor = FetchDescriptor<OfflineItem>()
+        descriptor.propertiesToFetch = [\.id]
+        
+        return Set(try context.fetch(descriptor).map(\.id))
     }
 }
 

@@ -19,6 +19,10 @@ public actor FinchClient: Client {
     
     private let store: Store
     
+    /// Refreshes the stored entries of every playlist in the background, see `getPlaylists()`.
+    private var playlistsRefreshTask: Task<Void, Never>?
+    private var playlistsRefreshedAt: Date?
+    
     private var isOfflineModeEnabled: Bool {
         UserDefaults.standard.bool(for: .isOfflineModeEnabled)
     }
@@ -94,11 +98,19 @@ public actor FinchClient: Client {
     }
     
     public func getAlbum(for id: Int) async throws -> Album {
+        if isOfflineModeEnabled {
+            guard let album = try await store.offlineAlbum(for: id) else { throw APIError.unavailableOffline }
+            return album
+        }
+        
         let albumResponse: AlbumResponse = try await get("/api/v1/albums/\(id)")
         return Album(albumResponse, filter: .album)
     }
     
     public func getNextPage(_ pager: Pager<Album, AlbumFilter>) async throws -> Pager<Album, AlbumFilter> {
+        // Offline lists are a single page.
+        guard !isOfflineModeEnabled else { return pager }
+        
         let response: Response<AlbumResponse> = try await get("/api/v1/albums", parameters: pager.nextPageParameters)
         
         return pager.nextPage(
@@ -116,10 +128,18 @@ public actor FinchClient: Client {
         }
     }
     
+    /// Offline, only the entries whose track is downloaded.
     public func getEntries(for playlist: Playlist) async throws -> [PlaylistEntry] {
-        let entries: [PlaylistEntryResponse] = try await get("/api/v1/playlists/\(playlist.id)/entries")
+        if isOfflineModeEnabled {
+            return try await store.offlineEntries(for: playlist)
+        }
         
-        return entries.map(PlaylistEntry.init)
+        let response: [PlaylistEntryResponse] = try await get("/api/v1/playlists/\(playlist.id)/entries")
+        let entries = response.map(PlaylistEntry.init)
+        
+        await updateStoredPlaylists { try await $0.savePlaylist(playlist, entries: entries) }
+        
+        return entries
     }
     
     public func getSingletons(filter: SingletonFilter?, sorting: Sorting, limit: Int) async throws -> Pager<Item, SingletonFilter> {
@@ -152,6 +172,9 @@ public actor FinchClient: Client {
     }
     
     public func getNextPage(_ pager: Pager<Item, SingletonFilter>) async throws -> Pager<Item, SingletonFilter> {
+        // Offline lists are a single page.
+        guard !isOfflineModeEnabled else { return pager }
+        
         let response: Response<ItemResponse> = try await get("/api/v1/items", parameters: pager.nextPageParameters)
         
         return pager.nextPage(
@@ -195,48 +218,92 @@ public actor FinchClient: Client {
         try url(for: "/api/v1/items/\(item.id)/stream")
     }
     
+    /// Offline, only the playlists with downloaded tracks.
     public func getPlaylists() async throws -> [Playlist] {
-        try await get("/api/v1/playlists")
+        if isOfflineModeEnabled {
+            return try await store.offlinePlaylists()
+        }
+        
+        let playlists: [Playlist] = try await get("/api/v1/playlists")
+        
+        await updateStoredPlaylists { try await $0.savePlaylists(playlists) }
+        refreshStoredEntries(of: playlists)
+        
+        return playlists
     }
     
     public func getPlaylist(for id: Int) async throws -> Playlist {
-        try await get("/api/v1/playlists/\(id)")
+        if isOfflineModeEnabled {
+            guard let playlist = try await store.offlinePlaylist(for: id) else { throw APIError.unavailableOffline }
+            return playlist
+        }
+        
+        let playlist: Playlist = try await get("/api/v1/playlists/\(id)")
+        await updateStoredPlaylists { try await $0.savePlaylist(playlist) }
+        
+        return playlist
     }
     
     public func createPlaylist(name: String, description: String?, items: [Item]?) async throws -> Playlist {
-        try await post("/api/v1/playlists", body: CreatePlaylist(
+        try requireOnline()
+        
+        let playlist: Playlist = try await post("/api/v1/playlists", body: CreatePlaylist(
             name: name,
             description: description,
             items: items?.map{ $0.id }
         ))
+        
+        // The entries aren't in the response: they're stored when the playlist is loaded.
+        await updateStoredPlaylists { try await $0.savePlaylist(playlist) }
+        
+        return playlist
     }
     
     public func uploadArtwork(_ imageData: Data, for playlist: Playlist) async throws -> Playlist {
+        try requireOnline()
+        
         let artwork = try ArtworkImage(imageData)
 
         var request = try URLRequest(.put, url: url(for: "/api/v1/playlists/\(playlist.id)/artwork"))
         request.setValue(artwork.mimeType, forHTTPHeaderField: "Content-Type")
         request.httpBody = artwork.data
 
-        return try await self.request(request)
+        let updatedPlaylist: Playlist = try await self.request(request)
+        await updateStoredPlaylists { try await $0.savePlaylist(updatedPlaylist) }
+        
+        return updatedPlaylist
     }
     
     public func removeArtwork(for playlist: Playlist) async throws -> Playlist {
+        try requireOnline()
+        
         try await delete("/api/v1/playlists/\(playlist.id)/artwork") as Void
         return try await getPlaylist(for: playlist.id)
     }
     
     public func delete(_ playlist: Playlist) async throws {
+        try requireOnline()
+        
         try await delete("/api/v1/playlists/\(playlist.id)")
+        await updateStoredPlaylists { try await $0.deletePlaylist(playlist) }
     }
     
     public func add(_ items: [Item], to playlist: Playlist) async throws -> [PlaylistEntry] {
-        let entries: [PlaylistEntryResponse] = try await post("/api/v1/playlists/\(playlist.id)/entries", body: CreatePlaylistEntry(itemIds: items.map{ $0.id }))
-        return entries.map(PlaylistEntry.init)
+        try requireOnline()
+        
+        let response: [PlaylistEntryResponse] = try await post("/api/v1/playlists/\(playlist.id)/entries", body: CreatePlaylistEntry(itemIds: items.map{ $0.id }))
+        let entries = response.map(PlaylistEntry.init)
+        
+        await updateStoredPlaylists { try await $0.addEntries(entries, to: playlist) }
+        
+        return entries
     }
     
     public func delete(_ entry: PlaylistEntry, from playlist: Playlist) async throws {
+        try requireOnline()
+        
         try await delete("/api/v1/playlists/\(playlist.id)/entries", body: RemovePlaylistEntries(entryIds: [entry.id]))
+        await updateStoredPlaylists { try await $0.removeEntry(entry, from: playlist) }
     }
     
     public func update(_ item: Item, artist: String, title: String) async throws -> Item {
@@ -285,6 +352,47 @@ public actor FinchClient: Client {
         }
         
         return items.map{ $0.availableOffline(as: offlineItems[$0.id]) }
+    }
+    
+    private func requireOnline() throws {
+        if isOfflineModeEnabled {
+            throw APIError.unavailableOffline
+        }
+    }
+    
+    /// A failure only leaves the stored playlists out of date, so it doesn't fail the request.
+    private func updateStoredPlaylists(_ update: (Store) async throws -> Void) async {
+        do {
+            try await update(store)
+        } catch {
+            print("Failed to update offline playlists: \(error)")
+        }
+    }
+    
+    /// Loads (and so stores) the entries of every playlist in the background, a few at a time, so playlists
+    /// work offline without having been opened. Skipped when it ran in the last minute, as the playlists
+    /// are loaded on several screens.
+    private func refreshStoredEntries(of playlists: [Playlist]) {
+        if let playlistsRefreshedAt, playlistsRefreshedAt.timeIntervalSinceNow > -60 { return }
+        playlistsRefreshedAt = Date()
+        
+        playlistsRefreshTask?.cancel()
+        playlistsRefreshTask = Task {
+            await withTaskGroup(of: Void.self) { group in
+                var remaining = playlists[...]
+                
+                func addNext() {
+                    guard let playlist = remaining.popFirst() else { return }
+                    group.addTask { _ = try? await self.getEntries(for: playlist) }
+                }
+                
+                for _ in 0..<4 { addNext() }
+                
+                for await _ in group where !Task.isCancelled {
+                    addNext()
+                }
+            }
+        }
     }
     
     /// A failure to refresh only leaves the stored versions out of date, so it doesn't fail the list.

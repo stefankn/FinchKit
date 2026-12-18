@@ -13,6 +13,8 @@ public enum APIError: LocalizedError {
     case imageTooLarge
     case invalidImage
     case notFound
+    /// Changes and data that need the server, while offline mode is on.
+    case unavailableOffline
     
     
     
@@ -28,6 +30,8 @@ public enum APIError: LocalizedError {
             return "Invalid image"
         case .notFound:
             return "Not found"
+        case .unavailableOffline:
+            return "Not available in offline mode"
         case .failure(_, _):
             return "Request failed"
         }
