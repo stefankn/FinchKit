@@ -36,6 +36,13 @@ public final class Player {
     private var playbackPositionObservationToken: Any?
     private var subscriptions: Set<AnyCancellable> = []
     
+    /// Watches player items that play a downloaded file for failures, see `observeFailures(of:item:)`.
+    private var failureObservations: [ObjectIdentifier: AnyCancellable] = [:]
+    
+    /// Items whose downloaded file failed to play: they're streamed instead, or skipped offline.
+    /// Forgotten when the queue is cleared, so a file that was downloaded again is tried again.
+    private var itemsWithUnplayableFile: Set<Item.ID> = []
+    
     private var isOfflineModeEnabled: Bool {
         UserDefaults.standard.bool(for: .isOfflineModeEnabled)
     }
@@ -154,7 +161,7 @@ public final class Player {
         loadQueueTask?.cancel()
         
         pause()
-        player.removeAllItems()
+        removeAllPlayerItems()
         
         loadQueue(Queue(context: queue.context, initialItem: item), autoplay: true)
     }
@@ -237,8 +244,9 @@ public final class Player {
         player.pause()
         
         queue = nil
-        player.removeAllItems()
+        removeAllPlayerItems()
         assetMapping.removeAll()
+        itemsWithUnplayableFile.removeAll()
         artworkURL = nil
     }
     
@@ -273,7 +281,8 @@ public final class Player {
     
     // MARK: - Private Functions
     
-    private func loadQueue(_ queue: Queue, restorePlaybackPosition: Bool = false, autoplay: Bool = false) {
+    /// - Parameter startPosition: Where to start the current item, when it can be played.
+    private func loadQueue(_ queue: Queue, restorePlaybackPosition: Bool = false, startPosition: Duration? = nil, autoplay: Bool = false) {
         self.queue = queue
         
         if !restorePlaybackPosition {
@@ -297,6 +306,8 @@ public final class Player {
 
             if isCurrentItemLoaded, restorePlaybackPosition, let playbackPosition = UserDefaults.standard.integer(for: .playbackPosition) {
                 await seek(to: Duration.seconds(playbackPosition))
+            } else if isCurrentItemLoaded, let startPosition, startPosition > .zero {
+                await seek(to: startPosition)
             }
             
             if autoplay {
@@ -350,8 +361,8 @@ public final class Player {
     @discardableResult private func load(_ item: Item) async -> Bool {
         do {
             // Ask the store rather than trusting the (possibly saved) queued item: its download may have
-            // been deleted or added since it was queued.
-            let offlineItem = try? await store.offlineItem(for: item)
+            // been deleted or added since it was queued. A file that failed to play is treated as missing.
+            let offlineItem = itemsWithUnplayableFile.contains(item.id) ? nil : try? await store.offlineItem(for: item)
             let finchClient = finchClient
 
             let url = try await PlaybackSource.url(offlineItem: offlineItem, isOfflineModeEnabled: isOfflineModeEnabled) {
@@ -367,11 +378,72 @@ public final class Player {
 
             assetMapping.insert(Asset(asset, item: item))
             player.insert(playerItem, after: nil)
+            observeFailures(of: playerItem, item: item)
 
             return true
         } catch {
             print(error)
             return false
+        }
+    }
+    
+    private func removeAllPlayerItems() {
+        failureObservations.removeAll()
+        player.removeAllItems()
+    }
+    
+    /// Watches a player item that plays a downloaded file, for the file failing to open (`status`) or
+    /// failing partway (`failedToPlayToEndTime`). Streams aren't watched: they have no fallback.
+    private func observeFailures(of playerItem: AVPlayerItem, item: Item) {
+        guard (playerItem.asset as? AVURLAsset)?.url.isFileURL == true else { return }
+        
+        let failedToOpen = playerItem.publisher(for: \.status)
+            .filter{ $0 == .failed }
+            .map{ _ in () }
+        
+        let failedPartway = NotificationCenter.default
+            .publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification, object: playerItem)
+            .map{ _ in () }
+        
+        failureObservations[ObjectIdentifier(playerItem)] = failedToOpen
+            .merge(with: failedPartway)
+            .first()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak playerItem] in
+                guard let self, let playerItem else { return }
+                self.downloadedFileFailed(playerItem, item: item)
+            }
+    }
+    
+    /// Plays the item again without its downloaded file: streamed when online, skipped offline (see `load(_:)`).
+    private func downloadedFileFailed(_ playerItem: AVPlayerItem, item: Item) {
+        failureObservations[ObjectIdentifier(playerItem)] = nil
+        
+        guard let queue, queue.context.items.contains(where: { $0.id == item.id }) else { return }
+        
+        let error = playerItem.error.map{ "\($0)" } ?? "unknown error"
+        print("Failed to play the downloaded file of \(item.artist) - \(item.title) (\(item.offlineFilename ?? "?")): \(error)")
+        
+        itemsWithUnplayableFile.insert(item.id)
+        
+        // The queue player may already have moved past an item that failed to open, so an item that's no
+        // longer in the player was the current one too.
+        let wasCurrentItem = player.currentItem === playerItem || !player.items().contains(playerItem)
+        
+        if wasCurrentItem {
+            let position = playerItem.currentTime().seconds
+            let wasPlaying = player.rate > 0 || status != .paused
+            
+            loadQueueTask?.cancel()
+            removeAllPlayerItems()
+            loadQueue(
+                Queue(context: queue.context, initialItem: item),
+                startPosition: position.isFinite ? .seconds(position) : nil,
+                autoplay: wasPlaying
+            )
+        } else {
+            // A preloaded next item: load the next items again.
+            updatePlayerItems()
         }
     }
     
@@ -412,6 +484,7 @@ public final class Player {
                 assetMapping.remove(asset)
                 
                 if let playerItem = player.items().first(where: { $0.asset == asset.asset }) {
+                    failureObservations[ObjectIdentifier(playerItem)] = nil
                     player.remove(playerItem)
                 }
             }
