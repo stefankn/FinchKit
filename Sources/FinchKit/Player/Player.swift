@@ -117,7 +117,14 @@ public final class Player {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.playerItemUpdated($0) }
             .store(in: &subscriptions)
-        
+
+        NotificationCenter.default
+            .publisher(for: AVPlayerItem.didPlayToEndTimeNotification)
+            .compactMap{ $0.object as? AVPlayerItem }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.playerItemFinished($0) }
+            .store(in: &subscriptions)
+
         Task {
             for await duration in player.periodicTimes {
                 self.currentPlaybackPosition = duration
@@ -383,6 +390,11 @@ public final class Player {
                 guard !Task.isCancelled else { return }
                 await load(item)
             }
+
+            // Done, unless it was cancelled: then it's been replaced, or the queue was cleared.
+            if !Task.isCancelled {
+                loadQueueTask = nil
+            }
         }
     }
     
@@ -394,7 +406,27 @@ public final class Player {
         queue?.select(item)
         loadNext()
     }
-    
+
+    /// When the last item in the player played to its end, loads it again, paused at the start: the queue then
+    /// shows the track that played last, and play plays it again. Offline, the queue can still hold tracks after
+    /// it that can't be played.
+    private func playerItemFinished(_ playerItem: AVPlayerItem) {
+        let isLoadingNextItems = loadQueueTask?.isCancelled == false
+
+        guard
+            let queue,
+            let item = item(for: playerItem),
+            player.items().allSatisfy({ $0 === playerItem }),
+            !isLoadingNextItems else { return }
+
+        // The queue player can keep its rate without items, and would play the reloaded item straight away.
+        pause()
+        removeAllPlayerItems()
+        currentPlaybackPosition = .zero
+
+        loadQueue(Queue(context: queue.context, initialItem: item))
+    }
+
     private func item(for playerItem: AVPlayerItem?) -> Item? {
         guard let playerItem else { return nil }
         
