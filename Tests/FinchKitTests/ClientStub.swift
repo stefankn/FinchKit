@@ -8,14 +8,15 @@
 import Foundation
 @testable import FinchKit
 
-/// A `Client` for tests: `streamURL(for:)` counts its calls and returns `streamURL`,
-/// every other function isn't expected to be called.
+/// A `Client` for tests: `streamURL(for:)` counts its calls and returns the item's URL in `streamURLs`,
+/// or `streamURL`; every other function isn't expected to be called.
 actor ClientStub: Client {
 
     // MARK: - Properties
 
     let url: URL? = URL(string: "http://localhost:25520")
     let streamURL: URL
+    let streamURLs: [Item.ID: URL]
 
     private(set) var streamURLRequests: [Item.ID] = []
 
@@ -23,9 +24,12 @@ actor ClientStub: Client {
 
     // MARK: - Construction
 
-    /// - Parameter streamURL: Defaults to a file that doesn't exist, so downloads fail without network or disk access.
-    init(streamURL: URL = URL(filePath: "/nonexistent/finch-client-stub.flac")) {
+    /// - Parameters:
+    ///   - streamURL: Defaults to a file that doesn't exist, so downloads fail without network or disk access.
+    ///   - streamURLs: Stream URLs of specific items, for example local files that download successfully.
+    init(streamURL: URL = URL(filePath: "/nonexistent/finch-client-stub.flac"), streamURLs: [Item.ID: URL] = [:]) {
         self.streamURL = streamURL
+        self.streamURLs = streamURLs
     }
 
 
@@ -34,7 +38,7 @@ actor ClientStub: Client {
 
     func streamURL(for item: Item) throws -> URL {
         streamURLRequests.append(item.id)
-        return streamURL
+        return streamURLs[item.id] ?? streamURL
     }
 
     func connect(to url: URL) async throws { unexpectedCall() }

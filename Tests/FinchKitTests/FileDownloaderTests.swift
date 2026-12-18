@@ -16,10 +16,11 @@ import Testing
 @Suite(.serialized)
 struct FileDownloaderTests {
 
-    // MARK: - Private Properties
+    // MARK: - Properties
 
-    private let client = ClientStub()
-    private let store = Store(inMemory: true)
+    // Not private: the tests of successful downloads, in another file, use them too.
+    let client = ClientStub()
+    let store = Store(inMemory: true)
 
 
 

@@ -49,6 +49,10 @@ public class FileDownloader {
     @ObservationIgnored
     private let offlineArtwork: OfflineArtwork?
 
+    /// Where downloaded items are stored.
+    @ObservationIgnored
+    private let offlineItemsDirectory: URL?
+
     
     
     // MARK: - Properties
@@ -62,26 +66,34 @@ public class FileDownloader {
 
     // MARK: - Construction
 
-    public init() {
-        // Only the iOS app downloads. Skipping this elsewhere also keeps tests (run on macOS)
+    public convenience init() {
+        // Only the iOS app downloads. Skipping the preparation elsewhere also keeps tests (run on macOS)
         // from touching the user's folders.
         #if os(iOS)
-        offlineArtwork = .default
+        self.init(offlineItemsDirectory: .offlineItemsPath, offlineArtwork: .default, preparesStorage: true)
         #else
-        offlineArtwork = nil
+        self.init(offlineItemsDirectory: .offlineItemsPath, offlineArtwork: nil, preparesStorage: false)
         #endif
+    }
 
-        #if os(iOS)
+    /// - Parameters:
+    ///   - offlineItemsDirectory: Where downloaded items are stored; tests pass a temporary folder.
+    ///   - offlineArtwork: Where the covers of downloaded albums are stored, or `nil` to not store them.
+    ///   - preparesStorage: Prepares the offline items folder (see `OfflineStorage.prepare()`), cleans up
+    ///     leftovers from earlier launches, and picks up downloads still running in the background session.
+    init(offlineItemsDirectory: URL?, offlineArtwork: OfflineArtwork?, preparesStorage: Bool) {
+        self.offlineItemsDirectory = offlineItemsDirectory
+        self.offlineArtwork = offlineArtwork
+
         // Only clean up when the downloads are where the store expects them, otherwise every record
         // would look like it has no file.
-        guard OfflineStorage.prepare(), let offlineItemsPath = URL.offlineItemsPath else { return }
+        guard preparesStorage, OfflineStorage.prepare(), let offlineItemsDirectory else { return }
 
         let store = store
         let downloadSession = downloadSession
-        let offlineArtwork = offlineArtwork
         cleanUpTask = Task {
             do {
-                try await OfflineStorage.cleanUp(directory: offlineItemsPath, store: store, keepingPendingFilenames: { await downloadSession.pendingFilenames() })
+                try await OfflineStorage.cleanUp(directory: offlineItemsDirectory, store: store, keepingPendingFilenames: { await downloadSession.pendingFilenames() })
                 offlineArtwork?.cleanUp(keeping: try await store.offlineAlbumIds())
             } catch {
                 print("Failed to clean up offline storage: \(error)")
@@ -98,7 +110,6 @@ public class FileDownloader {
             await cleanUpTask?.value
             await adoptRunningDownloads()
         }
-        #endif
     }
 
 
@@ -251,7 +262,7 @@ public class FileDownloader {
 
     /// The space downloads take on disk, in bytes.
     public func downloadsSize() async -> Int64 {
-        let directories = [URL.offlineItemsPath, offlineArtwork?.directory].compactMap{ $0 }
+        let directories = [offlineItemsDirectory, offlineArtwork?.directory].compactMap{ $0 }
 
         return await Task.detached(priority: .utility) {
             directories.reduce(0) { $0 + OfflineStorage.size(of: $1) }
@@ -401,7 +412,7 @@ public class FileDownloader {
             }
         }
 
-        guard let offlineItemsPath = URL.offlineItemsPath else { return item }
+        guard let offlineItemsDirectory else { return item }
 
         // Registered before the first suspension point, so a second call can't start another download.
         let task = Task {
@@ -412,7 +423,7 @@ public class FileDownloader {
             }
 
             let filename = "\(item.id).\(item.format.lowercased())"
-            let localURL = offlineItemsPath.appendingPathComponent(filename)
+            let localURL = offlineItemsDirectory.appendingPathComponent(filename)
 
             downloadsInProgress[item.id] = 0
             defer { downloadsInProgress.removeValue(forKey: item.id) }
@@ -457,11 +468,11 @@ public class FileDownloader {
 
     /// Removes the offline files, ignoring files that don't exist (anymore).
     private func removeFiles(named filenames: [String]) throws {
-        guard let offlineItemsPath = URL.offlineItemsPath else { return }
+        guard let offlineItemsDirectory else { return }
 
         for filename in Set(filenames) {
             do {
-                try FileManager.default.removeItem(at: offlineItemsPath.appendingPathComponent(filename))
+                try FileManager.default.removeItem(at: offlineItemsDirectory.appendingPathComponent(filename))
             } catch CocoaError.fileNoSuchFile {
                 continue
             }
