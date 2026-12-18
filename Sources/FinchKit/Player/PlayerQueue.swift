@@ -31,32 +31,33 @@ extension Player {
         
         
         
+        // MARK: - Private Properties
+        
+        /// The position of the current item, found by entry so the right copy is found when a playlist
+        /// holds the same item more than once.
+        private var currentIndex: Int? {
+            context.items.firstIndex{ $0.queueIdentity == current.queueIdentity }
+        }
+        
+        
+        
         // MARK: - Properties
         
         public private(set) var current: Item
         public private(set) var context: Context
         
         public var previousItems: [Item] {
-            let items = context.items
-            if let index = items.firstIndex(where: { $0.id == current.id }) {
-                if index > 0 {
-                    return Array(items.prefix(upTo: index))
-                }
-            }
+            guard let index = currentIndex else { return [] }
             
-            return []
+            return Array(context.items.prefix(upTo: index))
         }
         
         public var nextItems: [Item] {
-            let items = context.items
-            if let index = items.firstIndex(where: { $0.id == current.id }) {
-                if index + 1 < items.count {
-                    return Array(items.suffix(from: index + 1))
-                }
-            }
+            guard let index = currentIndex else { return [] }
             
-            return []
+            return Array(context.items.suffix(from: index + 1))
         }
+        
         
         
         // MARK: - Construction
@@ -69,7 +70,7 @@ extension Player {
         
         
         // MARK: - Functions
-
+        
         /// The upcoming items that still have to be loaded in the player: those after the last item it already
         /// holds. All of `nextItems` when it holds none, or when its last item isn't upcoming.
         ///
@@ -77,27 +78,31 @@ extension Player {
         static func itemsToLoad(nextItems: [Item], queuedItems: [Item]) -> [Item] {
             guard
                 let lastQueuedItem = queuedItems.last,
-                let index = nextItems.firstIndex(where: { isSameEntry($0, lastQueuedItem) }) else { return nextItems }
-
+                let index = nextItems.firstIndex(where: { $0.queueIdentity == lastQueuedItem.queueIdentity }) else { return nextItems }
+            
             return Array(nextItems.suffix(from: index + 1))
         }
-
+        
         public mutating func select(_ item: Item) {
-            guard context.items.contains(where: { $0.id == item.id }) else { return }
+            guard context.items.contains(where: { $0.queueIdentity == item.queueIdentity }) else { return }
             
             current = item
         }
         
+        /// Updates every copy of the item, except the current one. Each copy keeps its playlist entry.
         public mutating func replace(_ item: Item) {
-            guard context.items.contains(where: { $0.id == item.id }), item.id != current.id else { return }
+            let currentIdentity = current.queueIdentity
+            let replaced = { (queued: Item) in
+                queued.id == item.id && queued.queueIdentity != currentIdentity ? item.asEntry(queued.entryId) : queued
+            }
             
             switch context {
             case .album(let album, let items):
-                context = .album(album, items: items.map{ $0.id == item.id ? item : $0 })
+                context = .album(album, items: items.map(replaced))
             case .playlist(let playlist, let items):
-                context = .playlist(playlist, items: items.map{ $0.entryId == item.entryId ? item : $0 })
+                context = .playlist(playlist, items: items.map(replaced))
             case .singleton(let items):
-                context = .singleton(items.map{ $0.id == item.id ? item : $0 })
+                context = .singleton(items.map(replaced))
             }
         }
         
@@ -107,19 +112,6 @@ extension Player {
                 items.contains(where: { $0.entryId == entry.id }) else { return }
             
             context = .playlist(playlist, items: items.filter{ $0.entryId != entry.id })
-        }
-
-
-
-        // MARK: - Private Functions
-
-        /// Playlist entries are matched by entry, as a playlist can hold the same item more than once.
-        private static func isSameEntry(_ lhs: Item, _ rhs: Item) -> Bool {
-            if let lhsEntryId = lhs.entryId, let rhsEntryId = rhs.entryId {
-                return lhsEntryId == rhsEntryId
-            }
-
-            return lhs.id == rhs.id
         }
     }
 }

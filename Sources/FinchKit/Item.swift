@@ -8,7 +8,18 @@
 import Foundation
 
 public struct Item: Codable, Hashable, Identifiable, Sendable, Comparable {
-    
+
+    // MARK: - Types
+
+    /// Tells the items of a queue apart: playlist entries by entry, as a playlist can hold the same item
+    /// more than once, other items by item.
+    public enum QueueIdentity: Hashable, Sendable {
+        case entry(Int)
+        case item(Int)
+    }
+
+
+
     // MARK: - Private Properties
     
     private var sortIndex: Int {
@@ -20,7 +31,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable, Comparable {
     // MARK: - Properties
     
     public let id: Int
-    public let entryId: Int?
+    public private(set) var entryId: Int?
     public let track: Int?
     public let disc: Int?
     public let title: String
@@ -53,6 +64,10 @@ public struct Item: Codable, Hashable, Identifiable, Sendable, Comparable {
     
     public var isOfflineAvailable: Bool {
         offlineURL != nil
+    }
+
+    public var queueIdentity: QueueIdentity {
+        entryId.map{ .entry($0) } ?? .item(id)
     }
     
     
@@ -160,6 +175,13 @@ public struct Item: Codable, Hashable, Identifiable, Sendable, Comparable {
         return item
     }
     
+    /// This item as the given playlist entry, or as no entry when `entryId` is `nil`.
+    func asEntry(_ entryId: Int?) -> Item {
+        var item = self
+        item.entryId = entryId
+        return item
+    }
+
     /// Whether the item matches the filter, the way the server applies it.
     /// Items with an unknown album type only match no filter.
     func matches(_ filter: SingletonFilter?) -> Bool {

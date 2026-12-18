@@ -179,7 +179,7 @@ public final class Player {
     public func previous() {
         guard let queue else { return }
         
-        if let position = currentPlaybackPosition, position > .seconds(10) || queue.current.id == queue.context.items.first?.id {
+        if let position = currentPlaybackPosition, position > .seconds(10) || queue.current.queueIdentity == queue.context.items.first?.queueIdentity {
             Task { await seek(to: .zero) }
         } else if let previousItem = queue.previousItems.last {
             play(previousItem)
@@ -292,13 +292,8 @@ public final class Player {
         
         self.queue?.replace(item)
         
-        // If the updated item is in the queue, update the player items
-        switch queue.context {
-        case .album, .singleton:
-            guard queue.nextItems.contains(where: { $0.id == item.id }) else { return }
-        case .playlist:
-            guard queue.nextItems.contains(where: { $0.entryId == item.entryId }) else { return }
-        }
+        // When the item is upcoming, update the player items. By item, as every copy in a playlist is updated.
+        guard queue.nextItems.contains(where: { $0.id == item.id }) else { return }
         
         updatePlayerItems()
     }
@@ -306,7 +301,7 @@ public final class Player {
     public func delete(_ entry: PlaylistEntry) {
         guard let queue, case .playlist = queue.context else { return }
         
-        let isScheduled = queue.nextItems.contains(where: { $0.id == entry.item.id })
+        let isScheduled = queue.nextItems.contains(where: { $0.entryId == entry.id })
         self.queue?.delete(entry)
         
         if isScheduled {
@@ -344,7 +339,7 @@ public final class Player {
                 return
             }
 
-            let isCurrentItemLoaded = loadedItem.id == queue.current.id
+            let isCurrentItemLoaded = loadedItem.queueIdentity == queue.current.queueIdentity
             if !isCurrentItemLoaded {
                 self.queue?.select(loadedItem)
             }
@@ -483,7 +478,7 @@ public final class Player {
     private func downloadedFileFailed(_ playerItem: AVPlayerItem, item: Item) {
         failureObservations[ObjectIdentifier(playerItem)] = nil
         
-        guard let queue, queue.context.items.contains(where: { $0.id == item.id }) else { return }
+        guard let queue, queue.context.items.contains(where: { $0.queueIdentity == item.queueIdentity }) else { return }
         
         let error = playerItem.error.map{ "\($0)" } ?? "unknown error"
         print("Failed to play the downloaded file of \(item.artist) - \(item.title) (\(item.offlineFilename ?? "?")): \(error)")
@@ -544,7 +539,7 @@ public final class Player {
         loadQueueTask?.cancel()
         
         for nextItem in queue.nextItems {
-            if let asset = assetMapping.first(where: { $0.item.id == nextItem.id }) {
+            if let asset = assetMapping.first(where: { $0.item.queueIdentity == nextItem.queueIdentity }) {
                 assetMapping.remove(asset)
                 
                 if let playerItem = player.items().first(where: { $0.asset == asset.asset }) {
