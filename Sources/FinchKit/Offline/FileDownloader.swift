@@ -11,7 +11,16 @@ import Factory
 @MainActor
 @Observable
 public class FileDownloader {
-    
+
+    // MARK: - Types
+
+    private struct Download {
+        let albumId: Album.ID?
+        let task: Task<Item, any Error>
+    }
+
+
+
     // MARK: - Private Properties
     
     @ObservationIgnored
@@ -20,14 +29,14 @@ public class FileDownloader {
     @ObservationIgnored
     @Injected(\.store) private var store
     
-    private var tasks: [Item: Task<Item, any Error>] = [:]
+    private var tasks: [Item.ID: Download] = [:]
     private var albumTasks: [Album.ID: Task<[Item], any Error>] = [:]
 
     
     
     // MARK: - Properties
     
-    public private(set) var downloadsInProgress: [Item: Double] = [:]
+    public private(set) var downloadsInProgress: [Item.ID: Double] = [:]
 
 
 
@@ -86,7 +95,7 @@ public class FileDownloader {
         albumTasks.removeValue(forKey: album.id)
 
         // Every item may have failed or been cancelled, don't leave an empty album behind.
-        if !tasks.keys.contains(where: { $0.albumId == album.id }) {
+        if !tasks.values.contains(where: { $0.albumId == album.id }) {
             try? await store.deleteOfflineAlbumIfEmpty(album)
         }
 
@@ -102,7 +111,12 @@ public class FileDownloader {
     }
     
     public func isDownloading(_ item: Item) -> Bool {
-        tasks.keys.contains(where: { $0.id == item.id })
+        tasks[item.id] != nil
+    }
+
+    /// The progress (0...1) of the item's download, or `nil` when it isn't downloading.
+    public func progress(for item: Item) -> Double? {
+        downloadsInProgress[item.id]
     }
 
     public func isDownloading(_ album: Album) -> Bool {
@@ -111,7 +125,7 @@ public class FileDownloader {
     
     public func deleteDownload(for item: Item) async throws -> Item {
         // Wait for a download in progress to stop, so it can't store the item after it was deleted.
-        await cancelDownloads(tasks.filter{ $0.key.id == item.id }.map(\.value))
+        await cancelDownloads(tasks[item.id]?.task)
 
         // Keep the album while the rest of it is still downloading.
         let keepsEmptyAlbum = item.albumId.map{ albumTasks[$0] != nil } ?? false
@@ -129,7 +143,7 @@ public class FileDownloader {
         // Wait for the album download, and any of its items downloaded on their own, to stop,
         // so none of them can store an item after the album was deleted.
         await cancelDownloads(albumTasks[album.id])
-        await cancelDownloads(tasks.filter{ $0.key.albumId == album.id }.map(\.value))
+        await cancelDownloads(tasks.values.filter{ $0.albumId == album.id }.map(\.task))
 
         let filenames = try await store.deleteOfflineAlbum(for: album)
 
@@ -153,7 +167,7 @@ public class FileDownloader {
             let filename = "\(item.id).\(item.format.lowercased())"
             let localURL = offlineItemsPath.appendingPathComponent(filename)
             
-            downloadsInProgress[item] = 0
+            downloadsInProgress[item.id] = 0
 
             let progressDelegate = DownloadProgressDelegate { progress in
                 Task { @MainActor in self.updateProgress(progress, for: item) }
@@ -161,10 +175,7 @@ public class FileDownloader {
 
             defer {
                 progressDelegate.invalidate()
-
-                if let key = downloadsInProgress.keys.first(where: { $0.id == item.id }) {
-                    downloadsInProgress.removeValue(forKey: key)
-                }
+                downloadsInProgress.removeValue(forKey: item.id)
             }
 
             let url = try await finchClient.streamURL(for: item)
@@ -204,13 +215,8 @@ public class FileDownloader {
             }
         }
         
-        tasks[item] = task
-
-        defer {
-            if let key = tasks.keys.first(where: { $0.id == item.id }) {
-                tasks.removeValue(forKey: key)
-            }
-        }
+        tasks[item.id] = Download(albumId: item.albumId, task: task)
+        defer { tasks.removeValue(forKey: item.id) }
 
         // The download runs in an unstructured task (so it can be cancelled per item),
         // forward cancellation of the caller to it.
@@ -253,8 +259,8 @@ public class FileDownloader {
     /// Only updates a download that is still in progress, so a late progress update
     /// can't add an entry back after the download has ended.
     private func updateProgress(_ progress: Double, for item: Item) {
-        guard let key = downloadsInProgress.keys.first(where: { $0.id == item.id }) else { return }
+        guard downloadsInProgress[item.id] != nil else { return }
 
-        downloadsInProgress[key] = progress
+        downloadsInProgress[item.id] = progress
     }
 }
