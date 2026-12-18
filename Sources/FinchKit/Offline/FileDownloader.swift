@@ -45,6 +45,10 @@ public class FileDownloader {
     @ObservationIgnored
     private var cleanUpTask: Task<Void, Never>?
 
+    /// The covers of downloaded albums. Only on iOS, like the clean up.
+    @ObservationIgnored
+    private let offlineArtwork: OfflineArtwork?
+
     
     
     // MARK: - Properties
@@ -62,15 +66,23 @@ public class FileDownloader {
         // Only the iOS app downloads. Skipping this elsewhere also keeps tests (run on macOS)
         // from touching the user's folders.
         #if os(iOS)
+        offlineArtwork = .default
+        #else
+        offlineArtwork = nil
+        #endif
+
+        #if os(iOS)
         // Only clean up when the downloads are where the store expects them, otherwise every record
         // would look like it has no file.
         guard OfflineStorage.prepare(), let offlineItemsPath = URL.offlineItemsPath else { return }
 
         let store = store
         let downloadSession = downloadSession
+        let offlineArtwork = offlineArtwork
         cleanUpTask = Task {
             do {
                 try await OfflineStorage.cleanUp(directory: offlineItemsPath, store: store, keepingPendingFilenames: { await downloadSession.pendingFilenames() })
+                offlineArtwork?.cleanUp(keeping: try await store.offlineAlbumIds())
             } catch {
                 print("Failed to clean up offline storage: \(error)")
             }
@@ -120,6 +132,8 @@ public class FileDownloader {
             if !(try await store.isAvailableOffline(album)) {
                 try await store.createOfflineAlbum(for: album)
             }
+
+            await storeArtwork(of: album)
 
             let outcomes = try await withThrowingTaskGroup(of: (Item.ID, ItemDownloadOutcome).self, returning: [Item.ID: ItemDownloadOutcome].self) { taskGroup in
                 for item in items {
@@ -172,6 +186,7 @@ public class FileDownloader {
         // Every item may have failed or been cancelled, don't leave an empty album behind.
         if !tasks.values.contains(where: { $0.albumId == album.id }) {
             try? await store.deleteOfflineAlbumIfEmpty(album)
+            await removeArtworkIfAlbumIsDeleted(album.id)
         }
 
         return try result.get()
@@ -180,8 +195,12 @@ public class FileDownloader {
     public func download(_ item: Item, from album: Album? = nil) async throws -> Item {
         await cleanUpTask?.value
 
-        if let album, !(try await store.isAvailableOffline(album)) {
-            try await store.createOfflineAlbum(for: album)
+        if let album {
+            if !(try await store.isAvailableOffline(album)) {
+                try await store.createOfflineAlbum(for: album)
+            }
+
+            await storeArtwork(of: album)
         }
         
         return try await download(item)
@@ -202,10 +221,10 @@ public class FileDownloader {
 
     /// The space downloads take on disk, in bytes.
     public func downloadsSize() async -> Int64 {
-        guard let offlineItemsPath = URL.offlineItemsPath else { return 0 }
+        let directories = [URL.offlineItemsPath, offlineArtwork?.directory].compactMap{ $0 }
 
         return await Task.detached(priority: .utility) {
-            OfflineStorage.size(of: offlineItemsPath)
+            directories.reduce(0) { $0 + OfflineStorage.size(of: $1) }
         }.value
     }
     
@@ -218,6 +237,12 @@ public class FileDownloader {
         let filename = try await store.deleteOfflineItem(for: item, keepsEmptyAlbum: keepsEmptyAlbum)
 
         try removeFiles(named: [filename, item.offlineFilename].compactMap{ $0 })
+
+        // Deleting the album's last item deletes the album.
+        if let albumId = item.albumId {
+            await removeArtworkIfAlbumIsDeleted(albumId)
+        }
+
         storageRevision += 1
 
         var item = item
@@ -235,6 +260,7 @@ public class FileDownloader {
         let filenames = try await store.deleteOfflineAlbum(for: album)
 
         try removeFiles(named: filenames + items.compactMap(\.offlineFilename))
+        offlineArtwork?.remove(for: [album.id])
         storageRevision += 1
 
         return items.map{ item in
@@ -247,6 +273,31 @@ public class FileDownloader {
 
 
     // MARK: - Private Functions
+
+    /// Stores the album's cover for offline mode, when it has one that isn't stored yet. Fetched before the
+    /// tracks, while the app is still active. A failure doesn't fail the download: the cover is fetched
+    /// again when the album shows up in a list online.
+    private func storeArtwork(of album: Album) async {
+        guard
+            let offlineArtwork,
+            album.isArtworkAvailable,
+            !offlineArtwork.contains(album.id),
+            let url = await finchClient.artworkThumbnailURL(for: album),
+            !url.isFileURL
+        else { return }
+
+        do {
+            try await offlineArtwork.download(from: url, for: album.id)
+        } catch {
+            print("Failed to download the cover of \(album.artist) - \(album.title): \(error)")
+        }
+    }
+
+    private func removeArtworkIfAlbumIsDeleted(_ albumId: Album.ID) async {
+        guard let offlineArtwork, (try? await store.offlineAlbum(for: albumId)) == nil else { return }
+
+        offlineArtwork.remove(for: [albumId])
+    }
 
     /// Stores the downloaded item, whose file is at `filename` in the offline items folder.
     /// Removes the file when the item can't be stored, or the download was cancelled in the meantime.

@@ -125,67 +125,69 @@ struct OfflinePlaylistsTests {
 
 
 /// `FinchClient` in offline mode answers from the store only (it has no server URL in these tests).
-@Suite(.serialized)
-struct OfflineFinchClientTests {
+extension OfflineModeTests {
 
-    // MARK: - Functions
+    @Suite struct OfflineFinchClientTests {
 
-    @Test func playlistsAndEntriesComeFromTheStore() async throws {
-        try await withOfflineMode { client, store in
-            let playlist = Playlist.fixture(id: 1)
-            _ = try await store.createOfflineItem(for: .fixture(id: 10, albumId: nil), filename: "10.flac")
-            try await store.savePlaylist(playlist, entries: [.fixture(id: 100, index: 0, itemId: 10), .fixture(id: 101, index: 1, itemId: 11)])
+        // MARK: - Functions
 
-            #expect(try await client.getPlaylists() == [playlist])
-            #expect(try await client.getPlaylist(for: 1) == playlist)
-            #expect(try await client.getEntries(for: playlist).map(\.item.id) == [10])
+        @Test func playlistsAndEntriesComeFromTheStore() async throws {
+            try await withOfflineMode { client, store in
+                let playlist = Playlist.fixture(id: 1)
+                _ = try await store.createOfflineItem(for: .fixture(id: 10, albumId: nil), filename: "10.flac")
+                try await store.savePlaylist(playlist, entries: [.fixture(id: 100, index: 0, itemId: 10), .fixture(id: 101, index: 1, itemId: 11)])
+
+                #expect(try await client.getPlaylists() == [playlist])
+                #expect(try await client.getPlaylist(for: 1) == playlist)
+                #expect(try await client.getEntries(for: playlist).map(\.item.id) == [10])
+            }
         }
-    }
 
-    @Test func unknownPlaylistAndAlbumAreUnavailable() async throws {
-        try await withOfflineMode { client, _ in
-            await #expect(throws: APIError.self) { try await client.getPlaylist(for: 1) }
-            await #expect(throws: APIError.self) { try await client.getAlbum(for: 1) }
+        @Test func unknownPlaylistAndAlbumAreUnavailable() async throws {
+            try await withOfflineMode { client, _ in
+                await #expect(throws: APIError.self) { try await client.getPlaylist(for: 1) }
+                await #expect(throws: APIError.self) { try await client.getAlbum(for: 1) }
+            }
         }
-    }
 
-    @Test func downloadedAlbumComesFromTheStore() async throws {
-        try await withOfflineMode { client, store in
-            try await store.createOfflineAlbum(for: .fixture(id: 5, title: "Downloaded"))
+        @Test func downloadedAlbumComesFromTheStore() async throws {
+            try await withOfflineMode { client, store in
+                try await store.createOfflineAlbum(for: .fixture(id: 5, title: "Downloaded"))
 
-            #expect(try await client.getAlbum(for: 5).title == "Downloaded")
+                #expect(try await client.getAlbum(for: 5).title == "Downloaded")
+            }
         }
-    }
 
-    @Test func changingPlaylistsIsUnavailable() async throws {
-        try await withOfflineMode { client, _ in
-            let playlist = Playlist.fixture(id: 1)
+        @Test func changingPlaylistsIsUnavailable() async throws {
+            try await withOfflineMode { client, _ in
+                let playlist = Playlist.fixture(id: 1)
 
-            await #expect(throws: APIError.self) { try await client.createPlaylist(name: "New", description: nil, items: nil) }
-            await #expect(throws: APIError.self) { try await client.add([.fixture(id: 10, albumId: nil)], to: playlist) }
-            await #expect(throws: APIError.self) { try await client.delete(playlist) }
+                await #expect(throws: APIError.self) { try await client.createPlaylist(name: "New", description: nil, items: nil) }
+                await #expect(throws: APIError.self) { try await client.add([.fixture(id: 10, albumId: nil)], to: playlist) }
+                await #expect(throws: APIError.self) { try await client.delete(playlist) }
+            }
         }
-    }
 
-    @Test func nextPageIsTheSamePager() async throws {
-        try await withOfflineMode { (client: FinchClient, _: Store) async throws in
-            let pager: Pager<Item, SingletonFilter> = [.fixture(id: 1, albumId: nil)]
+        @Test func nextPageIsTheSamePager() async throws {
+            try await withOfflineMode { (client: FinchClient, _: Store) async throws in
+                let pager: Pager<Item, SingletonFilter> = [.fixture(id: 1, albumId: nil)]
 
-            #expect(try await client.getNextPage(pager).items.map(\.id) == [1])
+                #expect(try await client.getNextPage(pager).items.map(\.id) == [1])
+            }
         }
-    }
 
 
 
-    // MARK: - Private Functions
+        // MARK: - Private Functions
 
-    private func withOfflineMode(_ body: (FinchClient, Store) async throws -> Void) async throws {
-        let wasEnabled = UserDefaults.standard.bool(for: .isOfflineModeEnabled)
-        UserDefaults.standard.set(true, for: .isOfflineModeEnabled)
-        defer { UserDefaults.standard.set(wasEnabled, for: .isOfflineModeEnabled) }
+        private func withOfflineMode(_ body: (FinchClient, Store) async throws -> Void) async throws {
+            let wasEnabled = UserDefaults.standard.bool(for: .isOfflineModeEnabled)
+            UserDefaults.standard.set(true, for: .isOfflineModeEnabled)
+            defer { UserDefaults.standard.set(wasEnabled, for: .isOfflineModeEnabled) }
 
-        let store = Store(inMemory: true)
-        try await body(FinchClient(store: store), store)
+            let store = Store(inMemory: true)
+            try await body(FinchClient(store: store), store)
+        }
     }
 }
 

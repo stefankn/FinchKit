@@ -31,6 +31,11 @@ extension URL {
         applicationSupportPath?.appendingPathComponent("OfflineItems")
     }
 
+    /// Where the covers of downloaded albums are stored, see `OfflineArtwork`.
+    static var offlineArtworkPath: URL? {
+        applicationSupportPath?.appendingPathComponent("OfflineArtwork")
+    }
+
     /// Where downloaded items were stored before they moved to Application Support.
     static var legacyOfflineItemsPath: URL? {
         documentsPath?.appendingPathComponent("OfflineItems")

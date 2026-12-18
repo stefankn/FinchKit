@@ -79,6 +79,15 @@ public actor Store {
         return Dictionary(offlineItems.map{ ($0.id, Item($0)) }, uniquingKeysWith: { first, _ in first })
     }
     
+    /// The IDs of all stored albums.
+    func offlineAlbumIds() throws -> Set<Album.ID> {
+        let context = ModelContext(container)
+        var descriptor = FetchDescriptor<OfflineAlbum>()
+        descriptor.propertiesToFetch = [\.id]
+        
+        return Set(try context.fetch(descriptor).map(\.id))
+    }
+    
     /// The IDs of the albums that are stored.
     func offlineAlbumIds(for albums: [Album]) throws -> Set<Album.ID> {
         let context = ModelContext(container)
@@ -304,14 +313,20 @@ public actor Store {
     }
     
     /// Copies the server's current data into the stored versions of the albums, so offline mode shows it too.
-    /// Only saves when something changed.
-    func refresh(from albums: [Album]) throws {
+    /// Only saves when something changed. Returns the IDs of the albums whose cover changed.
+    @discardableResult func refresh(from albums: [Album]) throws -> Set<Album.ID> {
         let context = ModelContext(container)
         let albumIds = albums.map(\.id)
         let albumsById = Dictionary(albums.map{ ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         
+        var albumIdsWithChangedArtwork: Set<Album.ID> = []
+        
         for offlineAlbum in try context.fetch(FetchDescriptor<OfflineAlbum>(predicate: #Predicate{ albumIds.contains($0.id) })) {
             guard let album = albumsById[offlineAlbum.id] else { continue }
+            
+            if offlineAlbum.isArtworkAvailable != album.isArtworkAvailable || offlineAlbum.artworkPath != album.artworkPath {
+                albumIdsWithChangedArtwork.insert(album.id)
+            }
             
             // The filter stays: it's the tab the album was downloaded from.
             offlineAlbum.set(\.title, to: album.title)
@@ -337,6 +352,8 @@ public actor Store {
         if context.hasChanges {
             try context.save()
         }
+        
+        return albumIdsWithChangedArtwork
     }
     
     

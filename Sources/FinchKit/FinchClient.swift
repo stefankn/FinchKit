@@ -18,6 +18,10 @@ public actor FinchClient: Client {
     // MARK: - Private Properties
     
     private let store: Store
+    private let offlineArtwork: OfflineArtwork?
+    
+    /// Fetches covers of downloaded albums that aren't stored (yet), see `map(_:filter:)`.
+    private var artworkTask: Task<Void, Never>?
     
     /// Refreshes the stored entries of every playlist in the background, see `getPlaylists()`.
     private var playlistsRefreshTask: Task<Void, Never>?
@@ -47,8 +51,10 @@ public actor FinchClient: Client {
     
     // MARK: - Construction
     
-    public init(store: Store) {
+    /// - Parameter offlineArtwork: Where the covers of downloaded albums are stored; tests pass a temporary folder.
+    public init(store: Store, offlineArtwork: OfflineArtwork? = .default) {
         self.store = store
+        self.offlineArtwork = offlineArtwork
         
         guard let host = UserDefaults.standard.string(for: .host), let url = URL(string: host) else { return }
         
@@ -196,16 +202,26 @@ public actor FinchClient: Client {
         try await get("/api/v1/stats")
     }
     
+    /// Offline, the stored cover (a thumbnail) of a downloaded album.
     public func artworkURL(for album: Album) -> URL? {
         guard album.isArtworkAvailable else { return nil }
+        
+        if isOfflineModeEnabled, let storedURL = offlineArtwork?.url(for: album.id) {
+            return storedURL
+        }
         
         return try? url(for: "/api/v1/albums/\(album.id)/artwork")
     }
     
+    /// Offline, the stored cover of a downloaded album.
     public func artworkThumbnailURL(for album: Album) -> URL? {
         guard album.isArtworkAvailable else { return nil }
         
-        return try? url(for: "/api/v1/albums/\(album.id)/artwork/thumbnail")
+        if isOfflineModeEnabled, let storedURL = offlineArtwork?.url(for: album.id) {
+            return storedURL
+        }
+        
+        return serverArtworkThumbnailURL(for: album)
     }
     
     public func artworkURL(for playlist: Playlist) -> URL? {
@@ -336,7 +352,11 @@ public actor FinchClient: Client {
         let offlineAlbumIds = try await store.offlineAlbumIds(for: albums)
         
         if !offlineAlbumIds.isEmpty {
-            await refreshStoredVersions { try await $0.refresh(from: albums) }
+            var albumIdsWithChangedArtwork: Set<Album.ID> = []
+            await refreshStoredVersions { albumIdsWithChangedArtwork = try await $0.refresh(from: albums) }
+            
+            offlineArtwork?.remove(for: Array(albumIdsWithChangedArtwork))
+            fetchMissingArtwork(of: albums.filter{ offlineAlbumIds.contains($0.id) })
         }
         
         return albums.map{ $0.availableOffline(offlineAlbumIds.contains($0.id)) }
@@ -352,6 +372,37 @@ public actor FinchClient: Client {
         }
         
         return items.map{ $0.availableOffline(as: offlineItems[$0.id]) }
+    }
+    
+    private func serverArtworkThumbnailURL(for album: Album) -> URL? {
+        guard album.isArtworkAvailable else { return nil }
+        
+        return try? url(for: "/api/v1/albums/\(album.id)/artwork/thumbnail")
+    }
+    
+    /// Fetches the covers of downloaded albums that aren't stored, in the background: covers of albums
+    /// downloaded before covers were stored, or whose cover changed. One at a time, after a previous run.
+    private func fetchMissingArtwork(of albums: [Album]) {
+        guard let offlineArtwork else { return }
+        
+        let missing = albums.compactMap { album in
+            offlineArtwork.contains(album.id) ? nil : serverArtworkThumbnailURL(for: album).map{ (album.id, $0) }
+        }
+        
+        guard !missing.isEmpty else { return }
+        
+        let previousTask = artworkTask
+        artworkTask = Task {
+            await previousTask?.value
+            
+            for (albumId, url) in missing where !offlineArtwork.contains(albumId) {
+                do {
+                    try await offlineArtwork.download(from: url, for: albumId)
+                } catch {
+                    print("Failed to download the cover of album \(albumId): \(error)")
+                }
+            }
+        }
     }
     
     private func requireOnline() throws {
