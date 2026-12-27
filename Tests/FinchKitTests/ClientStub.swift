@@ -45,11 +45,18 @@ actor ClientStub: Client {
     func disconnect() { unexpectedCall() }
     func getAlbums(filter: AlbumFilter, sorting: Sorting, limit: Int, source: LibrarySource) async throws -> Pager<Album, AlbumFilter> { unexpectedCall() }
     func getAlbum(for id: Int) async throws -> Album { unexpectedCall() }
+    func getAlbums(artistId: Int, sorting: Sorting, source: LibrarySource) async throws -> [Album] { unexpectedCall() }
     func getNextPage(_ pager: Pager<Album, AlbumFilter>) async throws -> Pager<Album, AlbumFilter> { unexpectedCall() }
     func getItems(for album: Album) async throws -> [Item] { unexpectedCall() }
     func getEntries(for playlist: Playlist) async throws -> [PlaylistEntry] { unexpectedCall() }
     func getSingletons(filter: SingletonFilter?, sorting: Sorting, limit: Int, source: LibrarySource) async throws -> Pager<Item, SingletonFilter> { unexpectedCall() }
     func getNextPage(_ pager: Pager<Item, SingletonFilter>) async throws -> Pager<Item, SingletonFilter> { unexpectedCall() }
+    func getSingletons(artistId: Int, sorting: Sorting, source: LibrarySource) async throws -> [Item] { unexpectedCall() }
+    func getArtist(id: Int) async throws -> Artist? { unexpectedCall() }
+    func artistBackgroundURL(for artist: Artist) -> URL? { unexpectedCall() }
+    func artistImageURL(for artist: Artist) -> URL? { unexpectedCall() }
+    func artistThumbnailURL(for artist: Artist) -> URL? { unexpectedCall() }
+    func artistLogoURL(for artist: Artist) -> URL? { unexpectedCall() }
     func path(for album: Album) async throws -> String { unexpectedCall() }
     func delete(_ album: Album, deleteFiles: Bool) async throws { unexpectedCall() }
     func artworkURL(for album: Album) -> URL? { unexpectedCall() }

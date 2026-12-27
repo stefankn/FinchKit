@@ -30,6 +30,7 @@ import SwiftData
     var albumId: Int?
     var albumType: String?
     var addedAt: Date?
+    var discogsArtistId: Int?
     var filename: String
     
     var album: OfflineAlbum?
@@ -57,6 +58,7 @@ import SwiftData
         albumId = item.albumId
         albumType = item.albumType
         addedAt = item.addedAt
+        discogsArtistId = item.discogsArtistId
         
         self.filename = filename
         self.album = album

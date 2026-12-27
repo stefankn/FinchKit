@@ -48,6 +48,17 @@ public actor Store {
         return sorting.sort(offlineAlbums.map(Album.init), title: \.title, artist: \.artist, addedAt: { $0.addedAt })
     }
     
+    /// The stored albums of an artist, each listed under the filter its type belongs to.
+    func getOfflineAlbums(artistId: Int, sorting: Sorting = .added) throws -> [Album] {
+        let context = ModelContext(container)
+        let artistId: Int? = artistId
+        
+        let offlineAlbums = try context.fetch(FetchDescriptor<OfflineAlbum>(predicate: #Predicate{ $0.discogsArtistId == artistId }))
+        let albums = offlineAlbums.map{ Album($0).listedByType() }
+        
+        return sorting.sort(albums, title: \.title, artist: \.artist, addedAt: { $0.addedAt })
+    }
+    
     func items(for album: Album) throws -> [Item] {
         let context = ModelContext(container)
         let albumId = album.id
@@ -64,6 +75,17 @@ public actor Store {
         let items = offlineItems.map{ Item($0) }.filter{ $0.matches(filter) }
         
         return sorting.sort(items, title: \.title, artist: \.artist, addedAt: { $0.addedAt })
+    }
+    
+    /// The stored items of an artist that aren't part of an album. Items downloaded before their artist was
+    /// stored aren't included.
+    func getOfflineSingletons(artistId: Int, sorting: Sorting = .added) throws -> [Item] {
+        let context = ModelContext(container)
+        let artistId: Int? = artistId
+        
+        let offlineItems = try context.fetch(FetchDescriptor<OfflineItem>(predicate: #Predicate{ $0.albumId == nil && $0.discogsArtistId == artistId }))
+        
+        return sorting.sort(offlineItems.map{ Item($0) }, title: \.title, artist: \.artist, addedAt: { $0.addedAt })
     }
     
     /// The stored versions of the items, by ID.
@@ -317,6 +339,10 @@ public actor Store {
             
             if let addedAt = item.addedAt {
                 offlineItem.set(\.addedAt, to: addedAt)
+            }
+            
+            if let discogsArtistId = item.discogsArtistId {
+                offlineItem.set(\.discogsArtistId, to: discogsArtistId)
             }
         }
         

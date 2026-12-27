@@ -18,6 +18,9 @@ public actor FinchClient: Client {
     
     // MARK: - Private Properties
     
+    /// The page size for lists of an artist, which are fetched in one request.
+    private let artistListLimit = 500
+    
     private let store: Store
     private let offlineArtwork: OfflineArtwork?
     
@@ -119,6 +122,22 @@ public actor FinchClient: Client {
         return Album(albumResponse, filter: .album)
     }
     
+    public func getAlbums(artistId: Int, sorting: Sorting, source: LibrarySource) async throws -> [Album] {
+        if isOfflineModeEnabled || source == .downloads {
+            return try await store.getOfflineAlbums(artistId: artistId, sorting: sorting)
+        }
+        
+        let parameters = sorting.parameters + [
+            ("discogs_artist_id", artistId),
+            ("per", artistListLimit),
+            ("page", 1)
+        ]
+        
+        let response: Response<AlbumResponse> = try await get("/api/v1/albums", parameters: parameters)
+        
+        return try await map(response.items, filter: nil)
+    }
+    
     public func getNextPage(_ pager: Pager<Album, AlbumFilter>) async throws -> Pager<Album, AlbumFilter> {
         // Offline lists are a single page.
         guard !isOfflineModeEnabled else { return pager }
@@ -193,6 +212,49 @@ public actor FinchClient: Client {
             items: try await map(response.items),
             metadata: response.metadata
         )
+    }
+    
+    public func getSingletons(artistId: Int, sorting: Sorting, source: LibrarySource) async throws -> [Item] {
+        if isOfflineModeEnabled || source == .downloads {
+            return try await store.getOfflineSingletons(artistId: artistId, sorting: sorting)
+        }
+        
+        let parameters = sorting.parameters + [
+            ("discogs_artist_id", artistId),
+            ("per", artistListLimit),
+            ("page", 1)
+        ]
+        
+        let response: Response<ItemResponse> = try await get("/api/v1/items", parameters: parameters)
+        
+        return try await map(response.items)
+    }
+    
+    public func getArtist(id: Int) async throws -> Artist? {
+        guard !isOfflineModeEnabled else { throw APIError.unavailableOffline }
+        
+        do {
+            let artist: Artist = try await get("/api/v1/artists/\(id)")
+            return artist
+        } catch APIError.notFound {
+            return nil
+        }
+    }
+    
+    public func artistBackgroundURL(for artist: Artist) -> URL? {
+        artistImageURL(for: artist, path: "background", isAvailable: artist.hasBackground)
+    }
+    
+    public func artistImageURL(for artist: Artist) -> URL? {
+        artistImageURL(for: artist, path: "image", isAvailable: artist.hasImage)
+    }
+    
+    public func artistThumbnailURL(for artist: Artist) -> URL? {
+        artistImageURL(for: artist, path: "thumbnail", isAvailable: artist.hasThumbnail)
+    }
+    
+    public func artistLogoURL(for artist: Artist) -> URL? {
+        artistImageURL(for: artist, path: "logo", isAvailable: artist.hasLogo)
     }
     
     public func path(for album: Album) async throws -> String {
@@ -353,8 +415,9 @@ public actor FinchClient: Client {
     // MARK: - Private Functions
     
     /// The server's albums, marked when they're available offline. Also refreshes their stored versions.
-    private func map(_ items: [AlbumResponse], filter: AlbumFilter) async throws -> [Album] {
-        let albums = items.map{ Album($0, filter: filter) }
+    /// - Parameter filter: The filter they were fetched with; without one each is listed under the filter its type belongs to.
+    private func map(_ items: [AlbumResponse], filter: AlbumFilter?) async throws -> [Album] {
+        let albums = items.map{ Album($0, filter: filter ?? AlbumFilter(type: $0.type)) }
         let offlineAlbumIds = try await store.offlineAlbumIds(for: albums)
         
         if !offlineAlbumIds.isEmpty {
@@ -378,6 +441,13 @@ public actor FinchClient: Client {
         }
         
         return items.map{ $0.availableOffline(as: offlineItems[$0.id]) }
+    }
+    
+    /// An artist image on the server, `nil` when the artist has none of that kind, or offline (they aren't stored).
+    private func artistImageURL(for artist: Artist, path: String, isAvailable: Bool) -> URL? {
+        guard isAvailable, !isOfflineModeEnabled else { return nil }
+        
+        return try? url(for: "/api/v1/artists/\(artist.id)/\(path)")
     }
     
     private func serverArtworkThumbnailURL(for album: Album) -> URL? {

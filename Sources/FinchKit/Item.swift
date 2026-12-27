@@ -50,6 +50,9 @@ public struct Item: Codable, Hashable, Identifiable, Sendable, Comparable {
     /// (a download made before it was stored).
     public let albumType: String?
     public let addedAt: Date?
+    /// The artist's Discogs id, see `Artist`. `nil` when it has none, or when unknown (a download made
+    /// before it was stored).
+    public let discogsArtistId: Int?
     private(set) var offlineFilename: String?
     
     public var durationDescription: String {
@@ -93,7 +96,8 @@ public struct Item: Codable, Hashable, Identifiable, Sendable, Comparable {
         albumId: Int?,
         offlineFilename: String?,
         albumType: String? = nil,
-        addedAt: Date? = nil
+        addedAt: Date? = nil,
+        discogsArtistId: Int? = nil
     ) {
         self.id = id
         self.entryId = entryId
@@ -114,6 +118,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable, Comparable {
         self.offlineFilename = offlineFilename
         self.albumType = albumType
         self.addedAt = addedAt
+        self.discogsArtistId = discogsArtistId
     }
     
     init(_ response: ItemResponse, entryId: Int? = nil) {
@@ -135,6 +140,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable, Comparable {
         albumId = response.albumId
         albumType = response.albumType
         addedAt = response.added.map{ Date(timeIntervalSince1970: $0) }
+        discogsArtistId = response.discogsArtistId
         offlineFilename = nil
     }
     
@@ -157,6 +163,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable, Comparable {
         albumId = offlineItem.albumId
         albumType = offlineItem.albumType
         addedAt = offlineItem.addedAt
+        discogsArtistId = offlineItem.discogsArtistId
         offlineFilename = offlineItem.filename
     }
     

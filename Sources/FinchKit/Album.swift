@@ -14,7 +14,8 @@ public struct Album: Codable, Identifiable, Hashable, Sendable {
     public let id: Int
     public let title: String
     public let artist: String
-    public let filter: AlbumFilter
+    /// The tab the album is listed under. Stored albums keep the tab they were downloaded from.
+    public private(set) var filter: AlbumFilter
     public let type: String
     public let genre: String?
     public let style: String?
@@ -146,6 +147,13 @@ public struct Album: Codable, Identifiable, Hashable, Sendable {
     func availableOffline(_ isAvailableOffline: Bool) -> Album {
         var album = self
         album.isOfflineAvailable = isAvailableOffline
+        return album
+    }
+    
+    /// This album, listed under the filter its type belongs to, for lists that aren't fetched by filter.
+    func listedByType() -> Album {
+        var album = self
+        album.filter = AlbumFilter(type: type)
         return album
     }
 }
