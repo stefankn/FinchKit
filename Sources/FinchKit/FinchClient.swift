@@ -257,6 +257,18 @@ public actor FinchClient: Client {
         artistImageURL(for: artist, path: "logo", isAvailable: artist.hasLogo)
     }
     
+    public func getSimilarArtists(artistId: Int) async throws -> [SimilarArtist] {
+        guard !isOfflineModeEnabled else { throw APIError.unavailableOffline }
+        
+        return try await get("/api/v1/artists/\(artistId)/similar")
+    }
+    
+    public func similarArtistThumbnailURL(for artist: SimilarArtist) -> URL? {
+        guard let musicBrainzId = artist.musicBrainzId, !isOfflineModeEnabled else { return nil }
+        
+        return try? url(for: "/api/v1/similar-artists/\(musicBrainzId)/thumbnail")
+    }
+    
     public func path(for album: Album) async throws -> String {
         let response: AlbumPathResponse = try await get("/api/v1/albums/\(album.id)/path")
         return response.path

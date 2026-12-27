@@ -40,6 +40,13 @@ public protocol Client: Actor {
     func artistImageURL(for artist: Artist) -> URL?
     func artistThumbnailURL(for artist: Artist) -> URL?
     func artistLogoURL(for artist: Artist) -> URL?
+    
+    /// The artists similar to an artist, by Discogs artist id, the best match first. Fetching them can take
+    /// 10 seconds or more the first time; the server keeps the list for 30 days.
+    func getSimilarArtists(artistId: Int) async throws -> [SimilarArtist]
+    
+    /// `nil` without a MusicBrainz id, or offline. The server fetches the thumbnail on the first request.
+    func similarArtistThumbnailURL(for artist: SimilarArtist) -> URL?
     func path(for album: Album) async throws -> String
     func delete(_ album: Album, deleteFiles: Bool) async throws
     func artworkURL(for album: Album) -> URL?

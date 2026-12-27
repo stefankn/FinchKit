@@ -91,6 +91,35 @@ struct ArtistTests {
     }
 
 
+    @Test func similarArtistsDecode() throws {
+        let json = """
+        [
+            {
+                "name": "Autechre",
+                "musicbrainz_id": "410c9baf-5469-44f6-9852-826524b80c61",
+                "match": 1,
+                "url": "https://musicbrainz.org/artist/410c9baf-5469-44f6-9852-826524b80c61",
+                "discogs_artist_id": 12
+            },
+            {
+                "name": "Unknown",
+                "musicbrainz_id": null,
+                "match": 0.4,
+                "url": "https://www.last.fm/music/Unknown",
+                "discogs_artist_id": null
+            }
+        ]
+        """
+
+        let artists = try JSONDecoder().decode([SimilarArtist].self, from: Data(json.utf8))
+
+        #expect(artists.map(\.id) == ["410c9baf-5469-44f6-9852-826524b80c61", "Unknown"])
+        #expect(artists.map(\.isInLibrary) == [true, false])
+        #expect(artists[1].match == 0.4)
+        #expect(artists[1].url.host() == "www.last.fm")
+    }
+
+
     // MARK: Offline
 
     @Test func offlineAlbumsOfArtistAreListedByType() async throws {
@@ -138,6 +167,7 @@ struct ArtistTests {
         #expect(try await client.getAlbums(artistId: 7, sorting: .added).map(\.filter) == [.single])
         #expect(try await client.getSingletons(artistId: 7, sorting: .added).map(\.id) == [2])
         await #expect(throws: APIError.self) { try await client.getArtist(id: 7) }
+        await #expect(throws: APIError.self) { try await client.getSimilarArtists(artistId: 7) }
     }
 
     @Test func artistImageURLsAreNilWithoutImagesOrOffline() async {
