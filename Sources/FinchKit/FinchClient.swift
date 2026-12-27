@@ -263,6 +263,14 @@ public actor FinchClient: Client {
         return try await get("/api/v1/artists/\(artistId)/similar")
     }
     
+    public func getPreviews(for artist: SimilarArtist) async throws -> ArtistPreviews? {
+        guard !isOfflineModeEnabled else { throw APIError.unavailableOffline }
+        guard let musicBrainzId = artist.musicBrainzId else { return nil }
+        
+        let previews: ArtistPreviews = try await get("/api/v1/similar-artists/\(musicBrainzId)/previews")
+        return previews
+    }
+    
     public func similarArtistThumbnailURL(for artist: SimilarArtist) -> URL? {
         guard let musicBrainzId = artist.musicBrainzId, !isOfflineModeEnabled else { return nil }
         

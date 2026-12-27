@@ -59,6 +59,7 @@ actor ClientStub: Client {
     func artistLogoURL(for artist: Artist) -> URL? { unexpectedCall() }
     func getSimilarArtists(artistId: Int) async throws -> [SimilarArtist] { unexpectedCall() }
     func similarArtistThumbnailURL(for artist: SimilarArtist) -> URL? { unexpectedCall() }
+    func getPreviews(for artist: SimilarArtist) async throws -> ArtistPreviews? { unexpectedCall() }
     func path(for album: Album) async throws -> String { unexpectedCall() }
     func delete(_ album: Album, deleteFiles: Bool) async throws { unexpectedCall() }
     func artworkURL(for album: Album) -> URL? { unexpectedCall() }

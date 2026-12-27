@@ -47,6 +47,11 @@ public protocol Client: Actor {
     
     /// `nil` without a MusicBrainz id, or offline. The server fetches the thumbnail on the first request.
     func similarArtistThumbnailURL(for artist: SimilarArtist) -> URL?
+    
+    /// Previews of at most 5 of the most popular songs of a similar artist, `nil` for an artist without a
+    /// MusicBrainz id. The first request for an artist can take 10 seconds or more. The links expire; fetch
+    /// them again when `ArtistPreviews.isExpired(at:)`.
+    func getPreviews(for artist: SimilarArtist) async throws -> ArtistPreviews?
     func path(for album: Album) async throws -> String
     func delete(_ album: Album, deleteFiles: Bool) async throws
     func artworkURL(for album: Album) -> URL?

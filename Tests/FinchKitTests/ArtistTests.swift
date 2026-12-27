@@ -120,6 +120,49 @@ struct ArtistTests {
     }
 
 
+    @Test func artistPreviewsDecode() throws {
+        let json = """
+        {
+            "artist": "Feist",
+            "url": "https://www.deezer.com/artist/644",
+            "matched_by": "name",
+            "expires_at": "2026-12-27T10:15:00Z",
+            "tracks": [
+                { "title": "My Moon My Man", "duration": 228, "preview_url": "https://cdn.example.com/1.mp3" }
+            ]
+        }
+        """
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let previews = try decoder.decode(ArtistPreviews.self, from: Data(json.utf8))
+
+        #expect(previews.matchedBy == .name)
+        #expect(previews.url == URL(string: "https://www.deezer.com/artist/644"))
+        #expect(previews.tracks.map(\.title) == ["My Moon My Man"])
+        #expect(previews.tracks.first?.duration == .seconds(228))
+        #expect(previews.tracks.first?.previewURL == URL(string: "https://cdn.example.com/1.mp3"))
+
+        let expiresAt = try #require(previews.expiresAt)
+        #expect(!previews.isExpired(at: expiresAt.addingTimeInterval(-60)))
+        #expect(previews.isExpired(at: expiresAt.addingTimeInterval(-5)))
+        #expect(previews.isExpired(at: expiresAt.addingTimeInterval(60)))
+    }
+
+    @Test func artistPreviewsOfUnknownArtistDecode() throws {
+        let json = """
+        { "artist": "Unknown", "url": null, "matched_by": null, "expires_at": null, "tracks": [] }
+        """
+
+        let previews = try JSONDecoder().decode(ArtistPreviews.self, from: Data(json.utf8))
+
+        #expect(previews.url == nil)
+        #expect(previews.matchedBy == nil)
+        #expect(previews.tracks.isEmpty)
+        #expect(!previews.isExpired())
+    }
+
+
     // MARK: Offline
 
     @Test func offlineAlbumsOfArtistAreListedByType() async throws {
@@ -168,6 +211,9 @@ struct ArtistTests {
         #expect(try await client.getSingletons(artistId: 7, sorting: .added).map(\.id) == [2])
         await #expect(throws: APIError.self) { try await client.getArtist(id: 7) }
         await #expect(throws: APIError.self) { try await client.getSimilarArtists(artistId: 7) }
+        await #expect(throws: APIError.self) {
+            try await client.getPreviews(for: SimilarArtist(name: "A", musicBrainzId: "410c9baf-5469-44f6-9852-826524b80c61", match: 1, url: URL(string: "https://musicbrainz.org")!, discogsArtistId: nil))
+        }
     }
 
     @Test func artistImageURLsAreNilWithoutImagesOrOffline() async {
